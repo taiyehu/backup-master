@@ -1,0 +1,67 @@
+@startuml
+skinparam monochrome true
+skinparam shadowing false
+skinparam backgroundColor white
+skinparam defaultFontName Microsoft YaHei
+skinparam defaultFontSize 14
+skinparam defaultFontColor black
+skinparam ArrowColor black
+skinparam ArrowFontColor black
+skinparam ArrowFontSize 13
+skinparam nodesep 34
+skinparam ranksep 36
+skinparam padding 5
+skinparam roundCorner 0
+skinparam ParticipantBackgroundColor white
+skinparam SequenceGroupBackgroundColor white
+skinparam SequenceGroupBodyBackgroundColor white
+skinparam SequenceBoxBackgroundColor white
+skinparam SequenceDividerBackgroundColor white
+skinparam SequenceReferenceBackgroundColor white
+skinparam SequenceLifeLineBackgroundColor white
+skinparam ParticipantBorderColor black
+skinparam SequenceGroupBorderColor black
+skinparam SequenceLifeLineBorderColor black
+skinparam SequenceDividerBorderColor black
+skinparam SequenceArrowColor black
+skinparam SequenceGroupFontColor black
+skinparam SequenceReferenceBorderColor black
+skinparam ActorBorderColor black
+skinparam ActorBackgroundColor white
+skinparam LifeLineBorderColor black
+hide footbox
+mainframe sd 实时备份
+skinparam sequenceMessageAlign center
+skinparam maxMessageSize 210
+participant "界面 / CLI" as A
+participant ": RealtimeBackupService" as R
+participant ": WindowsDirectoryWatcher" as W
+participant ": TaskCoordinator" as T
+participant ": BackupService" as B
+A -> R : start(config, progress)
+R -> W : start(dir, onChange)
+R -->> A : 会话标识
+loop [监测期间]
+ W ->> R : onChange(session)
+ R -> R : 合并变化，静默后检查停止标志
+ R -> B : backup()
+ B -> T : tryStartBackup()
+ alt [任务槽被占用]
+  B -->> R : BM_ERR_BUSY
+  R -> T : waitUntilAvailable(stopRequested)
+  R -> R : 保留变化，重新检查静默窗口
+ else 取得任务槽
+  B -> B : 执行全量备份
+  B -> T : finishBackup()
+  B -->> R : 执行结果
+  R -> R : 记录结果，保留执行期间的新变化
+ end
+end
+... 收到停止请求 ...
+A -> R : stop(sessionId)
+R -> R : 标记停止，丢弃待处理事件
+R -> T : notifyStop()
+R -> W : stop()
+R -> R : 等待活动任务及线程退出，移除会话
+R -->> A : 停止完成
+@enduml

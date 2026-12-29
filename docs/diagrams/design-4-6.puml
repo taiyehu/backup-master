@@ -1,0 +1,44 @@
+@startuml
+skinparam monochrome true
+skinparam shadowing false
+skinparam backgroundColor white
+skinparam defaultFontName Microsoft YaHei
+skinparam defaultFontSize 14
+skinparam defaultFontColor black
+skinparam ArrowColor black
+skinparam ArrowFontColor black
+skinparam ArrowFontSize 13
+skinparam nodesep 34
+skinparam ranksep 36
+skinparam padding 5
+skinparam roundCorner 22
+skinparam stateBackgroundColor white
+skinparam stateBorderColor black
+skinparam stateStartColor black
+hide empty description
+state "空闲" as Idle
+state "执行备份" as Active {
+ state "校验参数与申请任务槽" as Validating
+ state "扫描与筛选" as Scanning
+ state "写入临时归档" as Writing
+ state "收尾与原子提交" as Finalizing
+ [*] --> Validating
+ Validating --> Scanning : [已取得任务槽且校验通过]
+ Scanning --> Writing : [筛选结果非空]
+ Writing --> Finalizing : [条目写入完成]
+}
+state "成功" as Succeeded
+state "失败" as Failed
+state "已取消" as Cancelled
+[*] --> Idle
+Idle --> Active : 收到备份请求
+Active --> Failed : 操作失败或任务忙
+Active --> Succeeded : 提交成功
+Active --> Cancelled : 取消 [提交前]
+Failed --> Idle
+Cancelled --> Idle
+Succeeded --> Idle
+Failed : entry / 清理临时文件
+Cancelled : entry / 清理临时文件
+Idle : entry / 释放本次取得的槽
+@enduml

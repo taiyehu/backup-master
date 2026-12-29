@@ -1,0 +1,80 @@
+@startuml
+skinparam monochrome true
+skinparam shadowing false
+skinparam backgroundColor white
+skinparam defaultFontName Microsoft YaHei
+skinparam defaultFontSize 14
+skinparam defaultFontColor black
+skinparam ArrowColor black
+skinparam ArrowFontColor black
+skinparam ArrowFontSize 13
+skinparam nodesep 34
+skinparam ranksep 36
+skinparam padding 5
+skinparam roundCorner 0
+skinparam ParticipantBackgroundColor white
+skinparam SequenceGroupBackgroundColor white
+skinparam SequenceGroupBodyBackgroundColor white
+skinparam SequenceBoxBackgroundColor white
+skinparam SequenceDividerBackgroundColor white
+skinparam SequenceReferenceBackgroundColor white
+skinparam SequenceLifeLineBackgroundColor white
+skinparam ParticipantBorderColor black
+skinparam SequenceGroupBorderColor black
+skinparam SequenceLifeLineBorderColor black
+skinparam SequenceDividerBorderColor black
+skinparam SequenceArrowColor black
+skinparam SequenceGroupFontColor black
+skinparam SequenceReferenceBorderColor black
+skinparam ActorBorderColor black
+skinparam ActorBackgroundColor white
+skinparam LifeLineBorderColor black
+hide footbox
+mainframe sd 定时备份
+skinparam sequenceMessageAlign center
+skinparam maxMessageSize 210
+actor 用户 as U
+participant "界面 / CLI" as A
+participant ": BackupScheduler" as S
+participant ": ScheduleStore" as D
+participant ": BackupService" as B
+participant ": RetentionManager" as R
+participant ": ExecutionLog" as L
+U -> A : 配置计划与保留规则
+A -> S : addSchedule(config, expectedRevision)
+S -> S : 分配任务 UUID
+S -> D : save(configs, expectedRevision)
+D -->> S : 新版本号或错误
+break [配置冲突或保存失败]
+ S -->> A : 保留原配置并报告错误
+end
+S -->> A : 任务 ID 与新版本号
+opt [启用加密且当前进程负责调度]
+ A -> S : setSessionSecret(id, password)
+end
+... 调度线程准备分派 ...
+S -> D : load()
+D -->> S : 最新配置与版本号
+break [读取失败或任务已失效]
+ S -> L : 记录未分派原因
+end
+S -> S : 更新下次执行时间
+alt [工作线程忙或缺少密码]
+ S -> L : 记录跳过或失败
+else 交接任务快照
+ S -> B : 工作线程调用 backup()
+ B -->> S : 备份结果
+ opt [新归档已提交]
+  S -> L : 记录任务 ID、归档路径与文件身份
+  S -> D : load()
+  D -->> S : 配置或读取错误
+  opt [提交已记录且任务配置未变]
+   S -> R : prune(archiveDir, taskId, policy, protectedArchive)
+   R -> L : 查询本任务提交记录
+   L -->> R : 归档路径与文件身份
+   R -->> S : PruneReport
+  end
+ end
+ S -> L : 记录结果，忙碌时记为跳过
+end
+@enduml

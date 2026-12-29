@@ -591,6 +591,20 @@ function Build-Style {
 </w:style>
 "@
 
+        Replace-StyleElement $doc $ns 'Figure' @"
+<w:style xmlns:w="$W" w:type="paragraph" w:customStyle="1" w:styleId="Figure">
+  <w:name w:val="Figure"/><w:basedOn w:val="Normal"/>
+  <w:pPr><w:ind w:firstLine="0"/><w:jc w:val="center"/></w:pPr>
+</w:style>
+"@
+
+        Replace-StyleElement $doc $ns 'CaptionedFigure' @"
+<w:style xmlns:w="$W" w:type="paragraph" w:customStyle="1" w:styleId="CaptionedFigure">
+  <w:name w:val="Captioned Figure"/><w:basedOn w:val="Figure"/>
+  <w:pPr><w:keepNext/><w:ind w:firstLine="0"/><w:jc w:val="center"/></w:pPr>
+</w:style>
+"@
+
         Replace-StyleElement $doc $ns 'VerbatimChar' @"
 <w:style xmlns:w="$W" w:type="character" w:customStyle="1" w:styleId="VerbatimChar">
   <w:name w:val="Verbatim Char"/><w:basedOn w:val="BodyTextChar"/><w:qFormat/>

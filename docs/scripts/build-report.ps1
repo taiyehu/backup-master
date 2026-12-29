@@ -9,6 +9,8 @@ param(
     [string]$OutputDir    = 'docs/report/export',
     [string]$BuildDir     = 'build/report',
     [switch]$KeepBody,
+    [switch]$Anonymous,
+    [switch]$Pdf,
     [switch]$SkipDiagrams
 )
 
@@ -261,6 +263,11 @@ Assert-Markdown $testPath '软件测试文档'
 [void](Assert-File $skeletonPath '报告骨架')
 [void](Assert-File $stylePath '样式参考文件')
 $front = Read-FrontJson $frontPath
+if ($Anonymous) {
+    $front.Group = '匿名核验版'
+    $front.Lab = '不公开'
+    $front.Members = @([pscustomobject]@{ Role = '组长'; Name = '匿名'; StudentId = '不公开' })
+}
 
 $bodyHeadings = @()
 foreach ($path in @($reqPath, $designPath, $testPath)) {
@@ -454,10 +461,16 @@ try {
 
     Write-Host "[5/5] 保存 DOCX（$pages 页）..."
     $doc.Save()
+    if ($Pdf) {
+        $doc.ExportAsFixedFormat([IO.Path]::ChangeExtension($workDocPath, 'pdf'), 17)
+    }
     $doc.Close(0)
     $doc = $null
     try {
         Copy-Item -LiteralPath $workDocPath -Destination $docxPath -Force
+        if ($Pdf) {
+            Copy-Item -LiteralPath ([IO.Path]::ChangeExtension($workDocPath, 'pdf')) -Destination ([IO.Path]::ChangeExtension($docxPath, 'pdf')) -Force
+        }
     } catch {
         throw "无法写入输出文件，请关闭 Word 或检查文件占用：$docxPath`n$($_.Exception.Message)"
     }

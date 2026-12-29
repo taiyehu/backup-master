@@ -1,0 +1,61 @@
+@startuml
+skinparam monochrome true
+skinparam shadowing false
+skinparam backgroundColor white
+skinparam defaultFontName Microsoft YaHei
+skinparam defaultFontSize 14
+skinparam defaultFontColor black
+skinparam ArrowColor black
+skinparam ArrowFontColor black
+skinparam ArrowFontSize 13
+skinparam nodesep 34
+skinparam ranksep 36
+skinparam padding 5
+skinparam roundCorner 0
+hide circle
+skinparam classFontStyle bold
+skinparam classStereotypeFontStyle plain
+skinparam classAttributeIconSize 0
+skinparam classBackgroundColor white
+skinparam classHeaderBackgroundColor white
+skinparam classBorderColor black
+hide empty members
+skinparam linetype spline
+class DirectoryScanner {
+ +scan(sourceRoot, cancel, progress)
+}
+class RestoreService {
+ +restore(options, progress, cancel)
+}
+class BackupService
+class MetadataService {
+ +readMetadata(path)
+ +restoreMetadata(path, record, mode)
+}
+class FileSystemAdapter {
+ +enumerate(dir)
+ +fileInfo(path)
+ +openRead(path)
+ +createWrite(path)
+ +createDirectory(path)
+ +remove(path)
+ +commitArchive(temp, target, policy)
+}
+class SpecialFileHandler {
+ +isSupported(type : EntryType) : Boolean
+ +restore(entry, destination, onCreated)
+}
+class RestoreGuard {
+ +trackCreated(path, type : EntryType)
+ +rollback() : RollbackReport
+ +commit()
+}
+BackupService --> DirectoryScanner
+BackupService ..> FileSystemAdapter
+DirectoryScanner ..> FileSystemAdapter
+DirectoryScanner ..> MetadataService
+MetadataService --> "1" FileSystemAdapter
+RestoreService ..> MetadataService
+RestoreService ..> SpecialFileHandler
+RestoreService ...> RestoreGuard
+@enduml

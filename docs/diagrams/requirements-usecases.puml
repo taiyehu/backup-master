@@ -1,0 +1,42 @@
+@startuml
+left to right direction
+skinparam backgroundColor white
+skinparam shadowing false
+skinparam defaultFontName "Microsoft YaHei"
+skinparam packageStyle rectangle
+skinparam actorStyle stickman
+skinparam nodesep 50
+skinparam ranksep 60
+
+actor "用户" as U
+actor "文件系统" as FS
+actor "系统时钟" as CLK
+
+rectangle "BackupMaster" {
+  usecase "UC-01 创建备份" as UC01
+  usecase "UC-02 还原备份" as UC02
+  usecase "UC-03 验证备份" as UC03
+  usecase "UC-04 设置定时备份" as UC04
+  usecase "UC-05 执行定时备份" as UC05
+  usecase "UC-06 开启/停止实时备份" as UC06
+  usecase "UC-07 自动实时备份" as UC07
+
+  UC05 ..> UC01 : <<include>>
+  UC07 ..> UC01 : <<include>>
+}
+
+U -- UC01
+U -- UC02
+U -- UC03
+U -- UC04
+U -- UC06
+
+FS -- UC01
+FS -- UC02
+FS -- UC03
+FS -- UC05
+FS -- UC06
+FS -- UC07
+
+CLK -- UC05
+@enduml

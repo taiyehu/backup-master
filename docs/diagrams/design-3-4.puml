@@ -1,0 +1,76 @@
+@startuml
+skinparam monochrome true
+skinparam shadowing false
+skinparam backgroundColor white
+skinparam defaultFontName Microsoft YaHei
+skinparam defaultFontSize 14
+skinparam defaultFontColor black
+skinparam ArrowColor black
+skinparam ArrowFontColor black
+skinparam ArrowFontSize 13
+skinparam nodesep 34
+skinparam ranksep 36
+skinparam padding 5
+skinparam roundCorner 0
+hide circle
+skinparam classFontStyle bold
+skinparam classStereotypeFontStyle plain
+skinparam classAttributeIconSize 0
+skinparam classBackgroundColor white
+skinparam classHeaderBackgroundColor white
+skinparam classBorderColor black
+hide empty members
+skinparam linetype spline
+skinparam ranksep 65
+interface IByteSink <<interface>> {
+ +write(data)
+}
+interface IByteSource <<interface>> {
+ +read(buffer) : Integer
+}
+class CompressSink {
+ -codec : CompressionCodec
+ +write(data)
+}
+class EncryptSink {
+ -cipher : Cipher
+ +write(data)
+}
+class FileByteSink {
+ -outputHandle
+ +write(data)
+}
+class DecompressSource {
+ -codec : CompressionCodec
+ +read(buffer) : Integer
+}
+class DecryptSource {
+ -cipher : Cipher
+ +read(buffer) : Integer
+}
+class FileByteSource {
+ -inputHandle
+ +read(buffer) : Integer
+}
+class BkmArchiveWriter {
+ +writeEntry(entry, dataSource, cancel)
+ +finish(cancel)
+}
+class BkmArchiveReader {
+ +nextEntry() : ArchiveEntry [0..1]
+ +readEntryData(buffer, capacity)
+}
+BkmArchiveWriter *-- "1..*" IByteSink
+IByteSink <|.. CompressSink
+IByteSink <|.. EncryptSink
+IByteSink <|.. FileByteSink
+CompressSink --> "1" IByteSink
+EncryptSink --> "1" IByteSink
+BkmArchiveReader *-- "1..*" IByteSource
+IByteSource <|.. DecompressSource
+IByteSource <|.. DecryptSource
+IByteSource <|.. FileByteSource
+DecompressSource --> "1" IByteSource
+DecryptSource --> "1" IByteSource
+EncryptSink -[hidden]down- BkmArchiveReader
+@enduml

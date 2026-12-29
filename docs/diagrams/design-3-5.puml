@@ -1,0 +1,69 @@
+@startuml
+skinparam monochrome true
+skinparam shadowing false
+skinparam backgroundColor white
+skinparam defaultFontName Microsoft YaHei
+skinparam defaultFontSize 14
+skinparam defaultFontColor black
+skinparam ArrowColor black
+skinparam ArrowFontColor black
+skinparam ArrowFontSize 13
+skinparam nodesep 34
+skinparam ranksep 36
+skinparam padding 5
+skinparam roundCorner 0
+hide circle
+skinparam classFontStyle bold
+skinparam classStereotypeFontStyle plain
+skinparam classAttributeIconSize 0
+skinparam classBackgroundColor white
+skinparam classHeaderBackgroundColor white
+skinparam classBorderColor black
+hide empty members
+skinparam linetype spline
+class CodecFactory {
+ +createCompressionCodec(algorithm : CompressionAlgo) : CompressionCodec
+ +createCipher(algorithm, mode, password, parameters) : Cipher
+}
+interface CompressionCodec <<interface>> {
+ +algo() : CompressionAlgo
+ +compressChunk(input, output)
+ +decompressChunk(input, expectedSize, output)
+}
+interface Cipher <<interface>> {
+ +update(input, size, output)
+ +final(output)
+}
+class CompressSink
+class DecompressSource
+class EncryptSink
+class DecryptSource
+class RleCodec {
+ -detectRun()
+ -mergeLiterals()
+}
+class HuffmanCodec {
+ -countByteFrequencies()
+ -buildHuffmanTree()
+ -generateCanonicalCodes()
+}
+class Lz77Codec {
+ -findLongestMatch()
+ -updateHashChain()
+}
+class AesCbcCipher {
+ -key : uint8 [32]
+ -iv : uint8 [16]
+ -deriveKey()
+}
+CompressSink --> "1" CompressionCodec
+DecompressSource --> "1" CompressionCodec
+EncryptSink --> "1" Cipher
+DecryptSource --> "1" Cipher
+CodecFactory ...> CompressionCodec
+CodecFactory ...> Cipher
+CompressionCodec <|.. RleCodec
+CompressionCodec <|.. HuffmanCodec
+CompressionCodec <|.. Lz77Codec
+Cipher <|.. AesCbcCipher
+@enduml

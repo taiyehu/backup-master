@@ -1,0 +1,5 @@
+{
+    "name": "backup-master",
+    "version-semver": "1.0.0",
+    "dependencies": ["openssl", "gtest"]
+}

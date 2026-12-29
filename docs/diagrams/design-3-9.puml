@@ -1,0 +1,100 @@
+@startuml
+skinparam monochrome true
+skinparam shadowing false
+skinparam backgroundColor white
+skinparam defaultFontName Microsoft YaHei
+skinparam defaultFontSize 14
+skinparam defaultFontColor black
+skinparam ArrowColor black
+skinparam ArrowFontColor black
+skinparam ArrowFontSize 13
+skinparam nodesep 34
+skinparam ranksep 36
+skinparam padding 5
+skinparam roundCorner 0
+hide circle
+skinparam classFontStyle bold
+skinparam classStereotypeFontStyle plain
+skinparam classAttributeIconSize 0
+skinparam classBackgroundColor white
+skinparam classHeaderBackgroundColor white
+skinparam classBorderColor black
+hide empty members
+skinparam linetype spline
+skinparam ranksep 55
+class QWidget
+class MainWindow {
+ +switchPage()
+ +confirmExit()
+}
+class TaskProgressDialog {
+ -currentPhase
+ -currentPath
+ +updateProgress()
+ +requestCancel()
+}
+class BackupPage {
+ -sourceRoot
+ -archivePath
+ +configureFilters()
+ +startBackup()
+}
+class RestorePage {
+ -archivePath
+ -destDir
+ +startRestore()
+}
+class VerifyPage {
+ -archivePath
+ +startVerification()
+ +showResult()
+}
+class SchedulePage {
+ -schedules
+ +saveSchedule()
+ +removeSchedule()
+}
+class RealtimePage {
+ -watchDir
+ -sessionState
+ +startMonitoring()
+ +stopMonitoring()
+}
+class CoreClient {
+ +runBackup(options)
+ +runRestore(options)
+ +runVerify(options)
+ +scheduleAdd(config)
+ +scheduleList()
+ +scheduleRemove(id)
+ +scheduleSetSecret(id, password)
+ +realtimeStart(config)
+ +realtimeStop(id)
+ +cancelCurrent()
+ {static} -onProgress(info)
+}
+class QThread
+class bm_cancel
+class bm_progress {
+ +phase : int32
+ +processed_bytes : uint64
+ +total_bytes : uint64
+ +current_path : char [260]
+}
+QWidget <|-- MainWindow
+MainWindow *-- BackupPage
+MainWindow *-- RestorePage
+MainWindow *-- VerifyPage
+MainWindow *-- SchedulePage
+MainWindow *-- RealtimePage
+MainWindow *-- TaskProgressDialog
+BackupPage ..> CoreClient
+RestorePage ..> CoreClient
+VerifyPage ..> CoreClient
+SchedulePage ..> CoreClient
+RealtimePage ..> CoreClient
+TaskProgressDialog ..> CoreClient
+CoreClient *-- "0..1" QThread
+CoreClient --> "0..1" bm_cancel
+CoreClient ..> bm_progress
+@enduml

@@ -1,0 +1,80 @@
+@startuml
+skinparam monochrome true
+skinparam shadowing false
+skinparam backgroundColor white
+skinparam defaultFontName Microsoft YaHei
+skinparam defaultFontSize 14
+skinparam defaultFontColor black
+skinparam ArrowColor black
+skinparam ArrowFontColor black
+skinparam ArrowFontSize 13
+skinparam nodesep 34
+skinparam ranksep 36
+skinparam padding 5
+skinparam roundCorner 0
+skinparam ParticipantBackgroundColor white
+skinparam SequenceGroupBackgroundColor white
+skinparam SequenceGroupBodyBackgroundColor white
+skinparam SequenceBoxBackgroundColor white
+skinparam SequenceDividerBackgroundColor white
+skinparam SequenceReferenceBackgroundColor white
+skinparam SequenceLifeLineBackgroundColor white
+skinparam ParticipantBorderColor black
+skinparam SequenceGroupBorderColor black
+skinparam SequenceLifeLineBorderColor black
+skinparam SequenceDividerBorderColor black
+skinparam SequenceArrowColor black
+skinparam SequenceGroupFontColor black
+skinparam SequenceReferenceBorderColor black
+skinparam ActorBorderColor black
+skinparam ActorBackgroundColor white
+skinparam LifeLineBorderColor black
+hide footbox
+mainframe sd 还原备份
+skinparam sequenceMessageAlign center
+skinparam maxMessageSize 210
+participant "调用方" as A
+participant ": RestoreService" as R
+participant "预检读取器 : ArchiveReader" as V
+participant ": RestorePlanner" as P
+participant ": RestoreGuard" as G
+participant "恢复读取器 : ArchiveReader" as D
+A -> R : restore()
+activate R
+R -> R : 校验目标并保持归档只读句柄
+R -> V : scan(progress, cancel, onEntry)
+loop [第一遍 · 条目校验通过]
+ V -> R : onEntry(条目描述, 序号)
+end
+V -->> R : 扫描统计或错误
+break [预检失败或取消]
+ R -->> A : 丢弃条目列表，目标目录未修改
+end
+R -> P : buildPlan(entries)
+break [路径或引用无效]
+ P -->> R : 规划失败
+ R -->> A : 拒绝还原，目标目录未修改
+end
+P -->> R : RestorePlan
+R -> R : 重置同一句柄，创建恢复读取器
+R -> G : [创建目录后] trackCreated()
+loop [第二遍 · 按归档顺序恢复]
+ R -> D : nextEntry() / readEntryData()
+ D -->> R : 条目及文件数据
+ R -> G : [创建文件后] trackCreated()
+end
+R -> D : finish()
+alt [校验、链接与元数据处理成功]
+ R -> R : 创建并登记链接，恢复目录元数据
+ R -> G : commit()
+ R -->> A : 恢复统计与警告
+else 写入阶段失败或取消
+ R -> G : rollback()
+ G -->> R : RollbackReport
+ opt [存在残留]
+  R -> R : 附加残留路径及清理失败原因
+ end
+ R -->> A : 原始错误或取消结果及回滚报告
+end
+deactivate R
+@enduml

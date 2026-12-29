@@ -1,0 +1,173 @@
+#include "filter_engine.h"
+#include "core/common/path_validator.h"
+#include <algorithm>
+#include <filesystem>
+#include <sddl.h>
+
+namespace bm {
+namespace {
+namespace fs = std::filesystem;
+
+std::wstring wide(const std::string& path) {
+    return fs::u8path(path).make_preferred().wstring();
+}
+
+bool equal(std::wstring_view a, std::wstring_view b) {
+    return a.size() == b.size() && CompareStringOrdinal(a.data(), int(a.size()), b.data(),
+                                                        int(b.size()), TRUE) == CSTR_EQUAL;
+}
+
+bool underAny(const std::string& path, const std::vector<std::string>& paths) {
+    auto text = wide(path);
+    for (auto& prefix : paths) {
+        if (PathValidator::within(wide(prefix), text)) return true;
+    }
+    return false;
+}
+
+bool glob(std::wstring_view text, std::wstring_view pattern) {
+    size_t i = 0, j = 0, star = pattern.npos, retry = 0;
+    while (i < text.size()) {
+        if (j < pattern.size() && pattern[j] == L'*') {
+            star = j++;
+            retry = i;
+        } else if (j < pattern.size() && (pattern[j] == L'?' || equal(text.substr(i, 1), pattern.substr(j, 1)))) {
+            ++i;
+            ++j;
+        } else if (star != pattern.npos) {
+            j = star + 1;
+            i = ++retry;
+        } else return false;
+    }
+    while (j < pattern.size() && pattern[j] == L'*') ++j;
+    return j == pattern.size();
+}
+
+std::wstring accountSid(const std::string& user) {
+    auto name = PathValidator::decode(user);
+    if (name.rfind(L"S-", 0) == 0) return name;
+    DWORD bytes{}, chars{};
+    SID_NAME_USE use{};
+    LookupAccountNameW(nullptr, name.c_str(), nullptr, &bytes, nullptr, &chars, &use);
+    if (!bytes) return {};
+    std::vector<uint8_t> sid(bytes);
+    std::wstring domain(chars, 0);
+    LPWSTR text{};
+    if (!LookupAccountNameW(nullptr, name.c_str(), sid.data(), &bytes, domain.data(), &chars, &use) ||
+        !ConvertSidToStringSidW(sid.data(), &text)) return {};
+    std::unique_ptr<void, decltype(&LocalFree)> owner(text, LocalFree);
+    return text;
+}
+} // namespace
+
+void FilterEngine::validate(const FilterCriteria& c) {
+    if ((c.minSize && c.maxSize && *c.minSize > *c.maxSize) ||
+        (c.after && c.before && *c.after > *c.before)) {
+        throw Error(ErrorCode::INVALID_ARG, "筛选区间起点不能大于终点");
+    }
+    try {
+        for (auto paths : {&c.paths, &c.excludedPaths}) {
+            for (auto& p : *paths) PathValidator::validateRelativePath(p);
+        }
+        for (auto& name : c.names) PathValidator::decode(name);
+        for (auto& user : c.users) PathValidator::decode(user);
+    } catch (const Error&) {
+        throw Error(ErrorCode::INVALID_ARG, "筛选路径、名称或属主无效");
+    }
+}
+
+bool FilterEngine::isExplicitlyExcluded(const std::string& path, const FilterCriteria& c) {
+    return underAny(path, c.excludedPaths);
+}
+
+bool FilterEngine::matches(const ArchiveEntry& e, const FilterCriteria& c) {
+    if (!c.paths.empty() && !underAny(e.path, c.paths)) return false;
+    if (!c.types.empty() && std::find(c.types.begin(), c.types.end(), e.type) == c.types.end()) return false;
+    if (!c.names.empty()) {
+        auto name = fs::u8path(e.path).filename().wstring();
+        if (std::none_of(c.names.begin(), c.names.end(), [&](auto& p) {
+            return glob(name, PathValidator::decode(p));
+        })) return false;
+    }
+    if ((c.minSize || c.maxSize) && (e.type != EntryType::REGULAR ||
+        (c.minSize && e.dataLen < *c.minSize) || (c.maxSize && e.dataLen > *c.maxSize))) return false;
+    if ((c.after || c.before || !c.users.empty()) && !e.metadata) return false;
+    if (c.after && e.metadata->lastWriteTime < *c.after) return false;
+    if (c.before && e.metadata->lastWriteTime > *c.before) return false;
+    if (!c.users.empty()) {
+        if (e.metadata->ownerSid.empty()) return false;
+        auto owner = PathValidator::decode(e.metadata->ownerSid);
+        return std::any_of(c.users.begin(), c.users.end(), [&](auto& s) { return equal(owner, accountSid(s)); });
+    }
+    return true;
+}
+
+void FilterEngine::resolveDependencies(const std::vector<ScannedEntry>& entries, const std::string& root,
+                                        std::vector<bool>& selected, const std::vector<bool>& excluded,
+                                        const CancelToken& cancel) {
+    std::map<std::wstring, size_t, WindowsLess> indices;
+    std::vector<size_t> pending;
+    for (size_t i = 0; i < entries.size(); ++i) {
+        indices.emplace(wide(entries[i].entry.path), i);
+        if (selected[i]) pending.push_back(i);
+    }
+    auto base = wide(root);
+    auto include = [&](const std::wstring& key, const std::string& path) {
+        auto it = indices.find(key);
+        if (it == indices.end()) throw Error(ErrorCode::CONFLICT, "缺少引用目标", path);
+        auto index = it->second;
+        if (excluded[index]) throw Error(ErrorCode::CONFLICT, "引用目标被显式排除", path);
+        if (!selected[index]) {
+            selected[index] = true;
+            pending.push_back(index);
+        }
+        return index;
+    };
+    std::vector<size_t> edges(entries.size(), entries.size());
+    while (!pending.empty()) {
+        cancel.check();
+        auto index = pending.back();
+        pending.pop_back();
+        auto& e = entries[index].entry;
+        auto parent = fs::u8path(e.path).parent_path().make_preferred();
+        if (!parent.empty()) include(parent.wstring(), e.path);
+        if (!e.linkTarget) continue;
+        auto key = wide(*e.linkTarget);
+        if (e.type == EntryType::SYMLINK) {
+            auto absolute = (fs::path(base) / parent / key).lexically_normal().make_preferred().wstring();
+            while (!absolute.empty() && absolute.back() == L'\\') absolute.pop_back();
+            if (!PathValidator::within(base, absolute)) continue;
+            if (absolute.size() == base.size()) throw Error(ErrorCode::CONFLICT, "链接引用源根目录", e.path);
+            key = absolute.substr(base.size() + 1);
+        }
+        edges[index] = include(key, e.path);
+    }
+    std::vector<uint8_t> state(edges.size());
+    for (size_t i = 0; i < edges.size(); ++i) {
+        size_t j = i;
+        for (; j < edges.size() && !state[j]; j = edges[j]) state[j] = 1;
+        if (j < edges.size() && state[j] == 1) throw Error(ErrorCode::CONFLICT, "链接引用成环", entries[j].entry.path);
+        for (j = i; j < edges.size() && state[j] == 1; j = edges[j]) state[j] = 2;
+    }
+}
+
+FilterResult FilterEngine::apply(const std::vector<ScannedEntry>& entries, const FilterCriteria& criteria,
+                                 const std::string& root, const CancelToken& cancel) const {
+    validate(criteria);
+    std::vector<bool> selected(entries.size()), excluded(entries.size());
+    for (size_t i = 0; i < entries.size(); ++i) {
+        cancel.check();
+        auto& e = entries[i].entry;
+        excluded[i] = isExplicitlyExcluded(e.path, criteria);
+        selected[i] = !excluded[i] && matches(e, criteria);
+    }
+    resolveDependencies(entries, root, selected, excluded, cancel);
+    FilterResult result;
+    for (size_t i = 0; i < entries.size(); ++i) {
+        if (selected[i]) result.indices.push_back(i);
+    }
+    if (result.indices.empty()) throw Error(ErrorCode::FILTER_EMPTY, "没有符合条件的备份条目", root);
+    return result;
+}
+
+} // namespace bm

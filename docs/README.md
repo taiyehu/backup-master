@@ -85,6 +85,8 @@ docs/
 docs/report/export/BackupMaster-report.docx
 ```
 
+加 `-Pdf` 可在同一次 Word 装配中导出同名 PDF。加 `-Anonymous` 可隐藏组号、实验室和成员身份，不修改封面输入文件。核验版可使用 `-OutputDir docs/report/export/review` 单独存放。正式提交前填写 `00-front.json`，去掉 `-Anonymous` 再生成两种格式。
+
 #### 2.2.2 构建图表 PNG
 
 单独构建图表：
@@ -100,6 +102,8 @@ docs/report/export/BackupMaster-report.docx
 ```
 
 脚本使用 `third/plantuml/plantuml.jar` 本地渲染，把 PNG 输出到 `docs/diagrams/export/`，需要 Java 运行时。
+
+图 2-1 使用固定布局。构建脚本识别图源中的 `fixed-components` 标记后，调用 `render-components.ps1`，用 Windows System.Drawing 根据构件声明、依赖和布局坐标绘制端口与接口。直接使用 PlantUML 只能预览构件依赖，报告用图以 `build-diagrams.ps1` 的输出为准。
 
 
 ### 2.3 输入文件
@@ -154,6 +158,8 @@ report 输入（正文 / 07~10 / 00-front.json / 模板）
 ### 3.3 图表
 
 PlantUML 源文件放在 `docs/diagrams/`，导出 PNG 放在 `docs/diagrams/export/`，使用 `build-diagrams.ps1` 本地渲染导出。
+
+UML 图遵循 [OMG UML 2.5.1](https://www.omg.org/spec/UML/2.5.1) 的标准记法。
 
 引用路径：
 

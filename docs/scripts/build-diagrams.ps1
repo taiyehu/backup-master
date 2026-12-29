@@ -65,9 +65,13 @@ foreach ($sourceItem in $inputs) {
     $stem = [System.IO.Path]::GetFileNameWithoutExtension($sourceItem.Name)
     $output = Join-Path $exportDir "$stem.png"
     Write-Host "构建图片：$stem"
-    & java -jar $jarPath -charset UTF-8 -tpng "-Sdpi=$Dpi" -failfast -o $exportDir $sourceItem.FullName
-    if ($LASTEXITCODE -ne 0) {
-        throw "构建图片失败：$stem（PlantUML 退出码 $LASTEXITCODE）"
+    if (Select-String -LiteralPath $sourceItem.FullName -Pattern "^' fixed-components$" -Quiet) {
+        & (Join-Path $PSScriptRoot 'render-components.ps1') -Source $sourceItem.FullName -OutputPath $output -Dpi $Dpi
+    } else {
+        & java -jar $jarPath -charset UTF-8 -tpng "-Sdpi=$Dpi" -failfast -o $exportDir $sourceItem.FullName
+        if ($LASTEXITCODE -ne 0) {
+            throw "构建图片失败：$stem（PlantUML 退出码 $LASTEXITCODE）"
+        }
     }
     if (-not (Test-Path -LiteralPath $output -PathType Leaf)) {
         throw "未生成图片：$output"

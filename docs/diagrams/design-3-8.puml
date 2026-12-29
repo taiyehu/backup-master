@@ -1,0 +1,63 @@
+@startuml
+skinparam monochrome true
+skinparam shadowing false
+skinparam backgroundColor white
+skinparam defaultFontName Microsoft YaHei
+skinparam defaultFontSize 14
+skinparam defaultFontColor black
+skinparam ArrowColor black
+skinparam ArrowFontColor black
+skinparam ArrowFontSize 13
+skinparam nodesep 34
+skinparam ranksep 36
+skinparam padding 5
+skinparam roundCorner 0
+hide circle
+skinparam classFontStyle bold
+skinparam classStereotypeFontStyle plain
+skinparam classAttributeIconSize 0
+skinparam classBackgroundColor white
+skinparam classHeaderBackgroundColor white
+skinparam classBorderColor black
+hide empty members
+skinparam linetype spline
+skinparam ranksep 60
+class CoreRuntime {
+ -archiveFactory : ArchiveFactory
+ -executionLog : ExecutionLog
+ -retentionManager : RetentionManager
+ {static} +instance() : CoreRuntime
+}
+class BackupScheduler
+class RealtimeBackupService
+class BackupService {
+ +backup(options, progress, cancel) : BackupResult
+}
+class TaskCoordinator {
+ -busy : Boolean
+ +tryStartBackup() : Boolean
+ +finishBackup()
+ +waitUntilAvailable(stopRequested)
+ +notifyStop()
+}
+class ProgressReporter {
+ -total : uint64
+ +setTotal(total)
+ +report(phase, processed, total, currentPath)
+ +reportPhase(phase)
+}
+class CancelToken {
+ -cancelled : Boolean
+ +request()
+ +isCancelled() : Boolean
+}
+CoreRuntime *-- "1" BackupScheduler
+CoreRuntime *-- "1" RealtimeBackupService
+CoreRuntime *-- "1" BackupService
+CoreRuntime *-right- "1" TaskCoordinator
+BackupScheduler --> "1" BackupService
+RealtimeBackupService --> "1" BackupService
+BackupService --> "1" TaskCoordinator
+BackupService ..> ProgressReporter
+BackupService ..> CancelToken
+@enduml

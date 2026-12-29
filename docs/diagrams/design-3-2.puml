@@ -1,0 +1,73 @@
+@startuml
+skinparam monochrome true
+skinparam shadowing false
+skinparam backgroundColor white
+skinparam defaultFontName Microsoft YaHei
+skinparam defaultFontSize 14
+skinparam defaultFontColor black
+skinparam ArrowColor black
+skinparam ArrowFontColor black
+skinparam ArrowFontSize 13
+skinparam nodesep 34
+skinparam ranksep 36
+skinparam padding 5
+skinparam roundCorner 0
+hide circle
+skinparam classFontStyle bold
+skinparam classStereotypeFontStyle plain
+skinparam classAttributeIconSize 0
+skinparam classBackgroundColor white
+skinparam classHeaderBackgroundColor white
+skinparam classBorderColor black
+hide empty members
+skinparam linetype spline
+class BackupService {
+ +backup(options, progress, cancel) : BackupResult
+}
+class BackupOptions {
+ +sourceRoot : String
+ +archivePath : String
+ +compression : CompressionAlgo
+}
+class DirectoryScanner {
+ +scan(sourceRoot, cancel, progress) : ScannedEntry [0..*]
+}
+class ScannedEntry {
+ +diskPath : String
+ +entry : ArchiveEntry
+}
+class FilterEngine {
+ +apply(entries, criteria) : FilterResult
+ -matches(entry, criteria) : Boolean
+ -isExplicitlyExcluded(path, criteria) : Boolean
+ -resolveDependencies(entries, selected, excluded)
+}
+class FilterResult {
+ +indices : Integer [1..*] {ordered}
+}
+class FilterCriteria {
+ +paths : String [0..*]
+ +types : EntryType [0..*]
+ +names : String [0..*]
+ +timeRange
+ +sizeRange
+ +users : String [0..*]
+}
+class ArchiveFactory {
+ +createWriter(file, options) : ArchiveWriter
+}
+class TaskCoordinator {
+ +tryStartBackup() : Boolean
+ +finishBackup()
+}
+BackupService ..> BackupOptions
+BackupService --> "1" DirectoryScanner
+BackupService --> "1" FilterEngine
+BackupService .left.> TaskCoordinator
+BackupService .right.> ArchiveFactory
+BackupOptions --> "1" FilterCriteria
+DirectoryScanner ..> ScannedEntry
+FilterEngine ..> ScannedEntry
+FilterEngine ..> FilterResult
+FilterEngine ..> FilterCriteria
+@enduml

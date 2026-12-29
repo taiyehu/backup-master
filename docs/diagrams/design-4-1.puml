@@ -1,0 +1,70 @@
+@startuml
+skinparam monochrome true
+skinparam shadowing false
+skinparam backgroundColor white
+skinparam defaultFontName Microsoft YaHei
+skinparam defaultFontSize 14
+skinparam defaultFontColor black
+skinparam ArrowColor black
+skinparam ArrowFontColor black
+skinparam ArrowFontSize 13
+skinparam nodesep 34
+skinparam ranksep 36
+skinparam padding 5
+skinparam roundCorner 0
+skinparam ParticipantBackgroundColor white
+skinparam SequenceGroupBackgroundColor white
+skinparam SequenceGroupBodyBackgroundColor white
+skinparam SequenceBoxBackgroundColor white
+skinparam SequenceDividerBackgroundColor white
+skinparam SequenceReferenceBackgroundColor white
+skinparam SequenceLifeLineBackgroundColor white
+skinparam ParticipantBorderColor black
+skinparam SequenceGroupBorderColor black
+skinparam SequenceLifeLineBorderColor black
+skinparam SequenceDividerBorderColor black
+skinparam SequenceArrowColor black
+skinparam SequenceGroupFontColor black
+skinparam SequenceReferenceBorderColor black
+skinparam ActorBorderColor black
+skinparam ActorBackgroundColor white
+skinparam LifeLineBorderColor black
+hide footbox
+mainframe sd 创建备份
+skinparam sequenceMessageAlign center
+skinparam maxMessageSize 210
+participant "调用方" as A
+participant ": BackupService" as B
+participant ": TaskCoordinator" as T
+participant ": DirectoryScanner" as D
+participant ": FilterEngine" as F
+participant ": ArchiveWriter" as W
+participant ": FileSystemAdapter" as S
+A -> B : backup(options)
+activate B
+B -> T : tryStartBackup()
+break [任务槽已占用]
+ B -->> A : BM_ERR_BUSY
+end
+B -> B : 校验参数与路径
+B -> D : scan()
+D -->> B : 先序条目
+B -> F : apply()
+F -->> B : 筛选及依赖补齐结果
+B -> B : 通过工厂初始化临时归档
+loop [每个入选条目]
+ B -> W : writeEntry()
+end
+alt [正常收尾并提交]
+ B -> W : finish()
+ B -> S : commitArchive()
+else 提交前失败或取消
+ opt [写入器仍打开]
+  B -> W : abort()
+ end
+ B -> S : remove() 清理临时文件
+end
+B -> T : finishBackup()
+B -->> A : 统计结果或错误
+deactivate B
+@enduml

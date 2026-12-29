@@ -1,0 +1,61 @@
+@startuml
+' fixed-components
+' canvas 1110 1400
+' boundary 1188
+' entry 212
+' box G 150 16 300
+' box L 660 16 300
+' link G-A input 300
+' link L-A input 810
+' box A 140 294 830
+' box S 315 482 480
+' box T 50 670 400
+' box B 660 670 400
+' box R 738 864 322
+' box F 50 1058 768
+' box C 835 1058 225
+' box W 284 1296 300
+' box O 810 1296 275
+' link F-W external 434
+' link C-O external 947
+' link A-T vl 205
+' link A-B v 900
+' link A-S v 555
+' link T-B r 712
+' link T-S up 380
+' link B-S up 725
+' link T-F v 250
+' link B-F vl 695
+' link B-R v 900
+' link R-F v 780
+' link R-C v 947
+skinparam monochrome true
+component "图形界面\nbackup-master-gui.exe" as G <<component>>
+component "命令行\nbackup-master.exe" as L <<component>>
+component "BackupCore" {
+component "接口适配\nadapter : ApiAdapter" as A <<component>>
+component "自动化备份\nautomation : Automation" as T <<component>>
+component "备份、还原与验证\nops : Operations" as B <<component>>
+component "任务控制\ntasks : TaskControl" as S <<component>>
+component "打包与解包\narchive : Archive" as R <<component>>
+component "文件系统适配\nfs : FileSystem" as F <<component>>
+component "压缩与加密\ncodec : Codec" as C <<component>>
+A ..> S : ITaskControl
+A ..> T : IAutomation
+A ..> B : IOperations
+T ..> B : IBackup
+T ..> S : ITaskControl
+B ..> S : ITaskControl
+T ..> F : IFileSystem
+B ..> F : IFileSystem
+B ..> R : IArchive
+R ..> F : IFileSystem
+R ..> C : ICodec
+}
+component "Windows API\n文件系统与目录监测" as W <<component>>
+component "OpenSSL\n密码学服务" as O <<component>>
+F ..> W : Win32
+C ..> O : EVP
+G ..> A : C API
+L ..> A : C API
+@enduml

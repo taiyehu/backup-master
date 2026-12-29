@@ -1,0 +1,100 @@
+@startuml
+skinparam monochrome true
+skinparam shadowing false
+skinparam backgroundColor white
+skinparam defaultFontName Microsoft YaHei
+skinparam defaultFontSize 14
+skinparam defaultFontColor black
+skinparam ArrowColor black
+skinparam ArrowFontColor black
+skinparam ArrowFontSize 13
+skinparam nodesep 34
+skinparam ranksep 30
+skinparam padding 5
+skinparam roundCorner 0
+hide circle
+skinparam classFontStyle bold
+skinparam classStereotypeFontStyle plain
+skinparam classAttributeIconSize 0
+skinparam classBackgroundColor white
+skinparam classHeaderBackgroundColor white
+skinparam classBorderColor black
+hide empty members
+skinparam linetype spline
+class ArchiveFactory {
+ +createWriter(file, options) : ArchiveWriter
+ +createReader(file, password) : ArchiveReader
+}
+interface ArchiveWriter <<interface>> {
+ +writeEntry(entry : ArchiveEntry, dataSource, cancel)
+ +finish(cancel : CancelToken)
+ +abort()
+}
+interface ArchiveReader <<interface>> {
+ +info()
+ +scan(progress, cancel, onEntry)
+ +nextEntry() : ArchiveEntry [0..1]
+ +readEntryData(buffer, capacity) : Integer
+ +skipEntryData()
+ +finish()
+}
+class BkmArchiveWriter {
+ -hasher : Sha256Hasher
+ -entryCount : uint64
+ -plaintextSize : uint64
+}
+class BkmArchiveReader {
+ -hasher : Sha256Hasher
+ -header : ArchiveHeader
+ -currentEntry : ArchiveEntry [0..1]
+}
+class BkmFormat {
+ +writeHeader(header : ArchiveHeader)
+ +parseHeader(bytes) : ArchiveHeader
+ +validateHeader(header : ArchiveHeader)
+ +parseEntryHeader(bytes) : EntryHeader
+ +writeEntryHeader(header : EntryHeader)
+ +parseMetadata(bytes) : MetadataRecord
+ +writeMetadata(record : MetadataRecord)
+}
+class ArchiveHeader {
+ +formatVersion : uint16
+ +compressionAlgo : uint8
+ +cipherAlgo : uint8
+ +entryCount : uint64
+ +payloadHash : uint8 [32]
+}
+class EntryHeader {
+ +entryType : EntryType
+ +dataLen : uint64
+ +metaLen : uint32
+ +dataCrc32 : uint32
+}
+class MetadataRecord {
+ +lastWriteTime : int64
+ +attributes : uint32
+ +ownerSid : String
+ +dacl : uint8 [0..*]
+}
+class ArchiveEntry {
+ +path : String
+ +type : EntryType
+ +dataLen : uint64
+ +metadata [0..1]
+ +linkTarget : String [0..1]
+}
+
+ArchiveFactory ..> ArchiveWriter
+ArchiveFactory ..> ArchiveReader
+ArchiveWriter <|.. BkmArchiveWriter
+ArchiveReader <|.. BkmArchiveReader
+BkmArchiveWriter ..> BkmFormat
+BkmArchiveReader ..> BkmFormat
+ArchiveWriter ..> ArchiveEntry
+ArchiveReader ..> ArchiveEntry
+BkmFormat ..> ArchiveHeader
+BkmFormat ..> EntryHeader
+BkmFormat .up.> ArchiveEntry
+BkmFormat ..> MetadataRecord
+EntryHeader *-right- "0..1" MetadataRecord
+@enduml

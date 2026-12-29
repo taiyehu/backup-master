@@ -1,0 +1,72 @@
+@startuml
+skinparam monochrome true
+skinparam shadowing false
+skinparam backgroundColor white
+skinparam defaultFontName Microsoft YaHei
+skinparam defaultFontSize 14
+skinparam defaultFontColor black
+skinparam ArrowColor black
+skinparam ArrowFontColor black
+skinparam ArrowFontSize 13
+skinparam nodesep 34
+skinparam ranksep 36
+skinparam padding 5
+skinparam roundCorner 0
+skinparam ParticipantBackgroundColor white
+skinparam SequenceGroupBackgroundColor white
+skinparam SequenceGroupBodyBackgroundColor white
+skinparam SequenceBoxBackgroundColor white
+skinparam SequenceDividerBackgroundColor white
+skinparam SequenceReferenceBackgroundColor white
+skinparam SequenceLifeLineBackgroundColor white
+skinparam ParticipantBorderColor black
+skinparam SequenceGroupBorderColor black
+skinparam SequenceLifeLineBorderColor black
+skinparam SequenceDividerBorderColor black
+skinparam SequenceArrowColor black
+skinparam SequenceGroupFontColor black
+skinparam SequenceReferenceBorderColor black
+skinparam ActorBorderColor black
+skinparam ActorBackgroundColor white
+skinparam LifeLineBorderColor black
+hide footbox
+mainframe sd 验证备份
+skinparam sequenceMessageAlign center
+skinparam maxMessageSize 210
+participant "调用方" as A
+participant ": VerifyService" as V
+participant ": ArchiveFactory" as F
+participant ": ArchiveReader" as R
+A -> V : verify(options)
+activate V
+V -> V : 只读打开归档
+V -> F : createReader(file, password)
+break [无法识别格式或归档头无效]
+ F -->> V : 错误原因
+ V -->> A : 验证失败
+end
+F -->> V : 读取器
+V -> R : info()
+R -->> V : 归档信息
+V -> R : scan(progress, cancel, null)
+activate R
+loop [还有条目且未失败或取消]
+ R -> R : nextEntry()
+ R -> R : 分块读取并校验数据
+end
+break [读取失败或取消]
+ R -->> V : 错误上下文或取消状态
+ V -->> A : 验证失败或已取消
+end
+R -> R : finish()
+alt [整包校验通过]
+ R -->> V : 条目数、逻辑字节数
+ V -> V : 汇总扫描统计与归档信息
+ V -->> A : VerifyReport
+else 收尾校验失败
+ R -->> V : 原因及可定位的出错条目
+ V -->> A : 验证失败
+end
+deactivate R
+deactivate V
+@enduml

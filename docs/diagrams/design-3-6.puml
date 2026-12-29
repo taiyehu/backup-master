@@ -1,0 +1,74 @@
+@startuml
+skinparam monochrome true
+skinparam shadowing false
+skinparam backgroundColor white
+skinparam defaultFontName Microsoft YaHei
+skinparam defaultFontSize 14
+skinparam defaultFontColor black
+skinparam ArrowColor black
+skinparam ArrowFontColor black
+skinparam ArrowFontSize 13
+skinparam nodesep 34
+skinparam ranksep 36
+skinparam padding 5
+skinparam roundCorner 0
+hide circle
+skinparam classFontStyle bold
+skinparam classStereotypeFontStyle plain
+skinparam classAttributeIconSize 0
+skinparam classBackgroundColor white
+skinparam classHeaderBackgroundColor white
+skinparam classBorderColor black
+hide empty members
+skinparam linetype spline
+class BackupScheduler {
+ -schedulerThread : Thread
+ -workerThread : Thread
+ -workerBusy : Boolean
+ -stopRequested : Boolean
+ +start()
+ +stop()
+ +addSchedule(config, expectedRevision)
+ +updateSchedule(config, expectedRevision)
+ +removeSchedule(id, expectedRevision)
+ +listSchedules()
+ +setSessionSecret(id, password)
+ -schedulerLoop()
+ -triggerTask(config)
+ -calculateNextRun(config, now)
+}
+class ScheduleStore {
+ +load()
+ +save(configs, expectedRevision)
+}
+class ScheduleConfig {
+ +taskId : UUID
+ +sourceRoot : String
+ +archiveDir : String
+ +namePrefix : String
+ +enabled : Boolean
+ +nextRunTime
+}
+class RetentionPolicy {
+ +maxCount : Integer
+ +maxAgeDays : Integer
+}
+class RetentionManager {
+ +prune(archiveDir, taskId, policy, protectedArchive) : PruneReport
+}
+class ExecutionLog {
+ -recent : ExecutionRecord [0..*] {ordered}
+ +append(record : ExecutionRecord)
+ +queryRecent() : ExecutionRecord [0..*]
+}
+class BackupService
+BackupScheduler *-- "1" ScheduleStore
+BackupScheduler --> "0..*" ScheduleConfig
+BackupScheduler --> "1" RetentionManager
+BackupScheduler -left-> "1" BackupService
+BackupScheduler --> "1" ExecutionLog
+ScheduleStore ..> ScheduleConfig
+ScheduleConfig ---> "1" RetentionPolicy
+RetentionManager ..> RetentionPolicy
+RetentionManager ..> ExecutionLog
+@enduml

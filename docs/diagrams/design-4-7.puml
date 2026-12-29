@@ -1,0 +1,41 @@
+@startuml
+skinparam monochrome true
+skinparam shadowing false
+skinparam backgroundColor white
+skinparam defaultFontName Microsoft YaHei
+skinparam defaultFontSize 14
+skinparam defaultFontColor black
+skinparam ArrowColor black
+skinparam ArrowFontColor black
+skinparam ArrowFontSize 13
+skinparam nodesep 34
+skinparam ranksep 36
+skinparam padding 5
+skinparam roundCorner 22
+skinparam stateBackgroundColor white
+skinparam stateBorderColor black
+skinparam stateStartColor black
+hide empty description
+state "未启动" as Stopped
+state "启动中" as Starting
+state "实时会话" as Active {
+ state "监测中" as Monitoring
+ state "变化合并中" as Debouncing
+ state "等待任务槽" as WaitingForSlot
+ state "备份中" as BackingUp
+ [*] --> Monitoring
+ Monitoring --> Debouncing : 检测到变化
+ Debouncing --> Debouncing : 新变化 / 重置计时
+ Debouncing --> WaitingForSlot : 静默窗口结束
+ WaitingForSlot --> BackingUp : 取得任务槽
+ BackingUp --> Debouncing : 结束 [有新变化]
+ BackingUp --> Monitoring : 结束 [无新变化]
+}
+state "停止中" as Stopping
+[*] --> Stopped
+Stopped --> Starting : 请求启动
+Starting --> Stopped : 启动失败
+Starting --> Active : 监测就绪
+Active --> Stopping : 请求停止 / 丢弃待处理事件
+Stopping --> Stopped : 任务和线程退出 / 移除会话
+@enduml

@@ -1,0 +1,64 @@
+@startuml
+skinparam monochrome true
+skinparam shadowing false
+skinparam backgroundColor white
+skinparam defaultFontName Microsoft YaHei
+skinparam defaultFontSize 14
+skinparam defaultFontColor black
+skinparam ArrowColor black
+skinparam ArrowFontColor black
+skinparam ArrowFontSize 13
+skinparam nodesep 34
+skinparam ranksep 36
+skinparam padding 5
+skinparam roundCorner 0
+hide circle
+skinparam classFontStyle bold
+skinparam classStereotypeFontStyle plain
+skinparam classAttributeIconSize 0
+skinparam classBackgroundColor white
+skinparam classHeaderBackgroundColor white
+skinparam classBorderColor black
+hide empty members
+skinparam linetype spline
+skinparam ranksep 70
+class RealtimeBackupService {
+ +start(config : RealtimeConfig, progress)
+ +stop(sessionId)
+ -onChange(session : RealtimeSession)
+ -workerLoop(session : RealtimeSession)
+}
+class RealtimeSession {
+ -config : RealtimeConfig
+ -pendingChange : Boolean
+ -lastEventTime
+ -stopRequested : Boolean
+ -workerThread : Thread
+}
+class WindowsDirectoryWatcher {
+ -watchThread : Thread
+ +start(dir, onChange)
+ +stop()
+ -watchLoop()
+}
+class TaskCoordinator {
+ +waitUntilAvailable(stopRequested)
+ +notifyStop()
+}
+class BackupService {
+ +backup(options, progress, cancel)
+}
+class ExecutionLog
+class ExecutionRecord {
+ +archivePath : String
+ +taskId : UUID [0..1]
+ +status
+}
+RealtimeBackupService *-- "0..*" RealtimeSession
+RealtimeSession *-- "1" WindowsDirectoryWatcher
+RealtimeBackupService --> BackupService
+RealtimeBackupService --> TaskCoordinator
+RealtimeBackupService --> ExecutionLog
+BackupService --> TaskCoordinator
+ExecutionLog --> "0..*" ExecutionRecord
+@enduml

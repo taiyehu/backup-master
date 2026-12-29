@@ -1,0 +1,77 @@
+@startuml
+skinparam monochrome true
+skinparam shadowing false
+skinparam backgroundColor white
+skinparam defaultFontName Microsoft YaHei
+skinparam defaultFontSize 14
+skinparam defaultFontColor black
+skinparam ArrowColor black
+skinparam ArrowFontColor black
+skinparam ArrowFontSize 13
+skinparam nodesep 34
+skinparam ranksep 36
+skinparam padding 5
+skinparam roundCorner 0
+hide circle
+skinparam classFontStyle bold
+skinparam classStereotypeFontStyle plain
+skinparam classAttributeIconSize 0
+skinparam classBackgroundColor white
+skinparam classHeaderBackgroundColor white
+skinparam classBorderColor black
+hide empty members
+skinparam linetype spline
+class RestoreService {
+ +restore(options, progress, cancel) : RestoreResult
+ -preparePlan(file, password, progress, cancel) : RestorePlan
+ -writeEntries(file, password, plan, destDir, progress, cancel)
+}
+class VerifyService {
+ +verify(options, progress, cancel) : VerifyReport
+}
+interface ArchiveReader <<interface>> {
+ +info()
+ +scan(progress, cancel, onEntry)
+ +nextEntry() : ArchiveEntry [0..1]
+ +finish()
+}
+class RestorePlanner {
+ +buildPlan(entries) : RestorePlan
+ -validateDependencies(entries)
+ -detectCycles(entries)
+ -orderEntries(entries)
+}
+class PathValidator {
+ +validateRelativePath(path)
+ +checkDestinationBoundary(root, path)
+ +checkPathConflicts(entries)
+}
+class RestoreGuard {
+ -created [0..*] {ordered}
+ -committed : Boolean
+ +trackCreated(path, type : EntryType)
+ +rollback() : RollbackReport
+ +commit()
+}
+class RestorePlan {
+ +directories [0..*] {ordered}
+ +files [0..*] {ordered}
+ +links [0..*]
+}
+class RollbackReport {
+ +residualItems [0..*]
+}
+class VerifyReport {
+ +entryCount : uint64
+ +compression : CompressionAlgo
+ +encrypted : Boolean
+}
+RestoreService --> "1" RestorePlanner
+RestoreService ..> RestoreGuard
+VerifyService ..> ArchiveReader
+VerifyService ...> VerifyReport
+RestoreService ..> ArchiveReader
+RestorePlanner --> "1" PathValidator
+RestorePlanner ..> RestorePlan
+RestoreGuard ..> RollbackReport
+@enduml
