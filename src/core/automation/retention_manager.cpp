@@ -20,16 +20,16 @@ PruneReport RetentionManager::prune(const std::string& archiveDir, const std::st
     }
     auto history = log.history();
     std::set<FileId> seen;
-    std::regex pattern(R"(-([a-fA-F0-9-]{36})-[0-9]{8}-[0-9]{6}(-[0-9]+)?\.bkm$)");
+    // 新名称与含 UUID 的旧名称共用时间后缀，归属只取成功提交记录。
+    static const std::regex pattern(R"(-[0-9]{8}-[0-9]{6}(-[0-9]+)?\.bkm$)");
     size_t rank = 0;
     for (auto it = history.rbegin(); it != history.rend(); ++it) {
         auto& item = *it;
         if (item.taskId != taskId || item.code != ErrorCode::OK || item.archive.empty()) continue;
         auto path = std::filesystem::u8path(item.archive);
         auto name = path.filename().u8string();
-        std::smatch match;
-        if (path.parent_path().u8string() != dir || !std::regex_search(name, match, pattern) ||
-            match[1].str() != taskId || !seen.insert(item.identity).second) continue;
+        if (path.parent_path().u8string() != dir || !std::regex_search(name, pattern) ||
+            !seen.insert(item.identity).second) continue;
         try {
             if (!disk.exists(item.archive)) continue;
             auto info = disk.fileInfo(item.archive);

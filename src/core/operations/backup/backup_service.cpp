@@ -1,6 +1,7 @@
 #include "backup_service.h"
 #include "core/filesystem/special_file_handler.h"
 #include "core/common/path_validator.h"
+#include "core/filesystem/metadata_service.h"
 #include <filesystem>
 #include <atomic>
 
@@ -67,27 +68,49 @@ BackupResult BackupService::backup(const BackupOptions& input, ProgressReporter&
     cancel.check();
     BackupOptions options = input;
     options.sourceRoot = disk.absolutePath(input.sourceRoot);
-    options.archivePath = disk.absolutePath(input.archivePath);
-    auto output = fs::u8path(options.archivePath);
-    auto parent = output.parent_path();
-    if (disk.fileInfo(options.sourceRoot).type != EntryType::DIRECTORY) {
-        throw Error(ErrorCode::INVALID_ARG, "请选择普通源目录", input.sourceRoot);
+    auto info = disk.fileInfo(options.sourceRoot);
+    bool directory = info.type == EntryType::DIRECTORY;
+    auto source = fs::u8path(options.sourceRoot);
+    auto name = source.filename().u8string();
+    bool shareRoot = source.root_name().wstring().size() > 2 && source.relative_path() == source.filename();
+    if (name.empty() || shareRoot || (!directory && info.type != EntryType::REGULAR)) {
+        throw Error(ErrorCode::INVALID_ARG, "请选择普通文件或非卷根目录", input.sourceRoot);
     }
-    auto sourceLock = disk.lockDirectory(options.sourceRoot);
-    auto targetLock = disk.lockDirectory(parent.u8string(), FILE_ADD_FILE);
-    if (PathValidator::within(disk.finalPath(options.sourceRoot), disk.finalPath(parent.u8string()))) {
-        throw Error(ErrorCode::INVALID_ARG, "请将归档保存在源目录之外", input.archivePath);
+    PathValidator::validateRelativePath(name);
+    if (!directory && !options.filter.empty()) {
+        throw Error(ErrorCode::INVALID_ARG, "单文件备份不能使用筛选条件", input.sourceRoot);
     }
-    if (disk.exists(options.archivePath) && (options.overwrite == OverwritePolicy::FAIL ||
-        disk.fileInfo(options.archivePath).type != EntryType::REGULAR)) {
-        throw Error(ErrorCode::CONFLICT, "目标归档已存在或类型错误", input.archivePath);
+    auto sourceLock = directory ? disk.lockDirectory(options.sourceRoot) : disk.openRead(options.sourceRoot);
+    if (disk.identity(sourceLock.get(), options.sourceRoot) != info.id) {
+        throw Error(ErrorCode::CONFLICT, "备份源已变更", input.sourceRoot);
     }
+    auto targetLock = storage->prepare(options, info);
     FilterEngine::validate(options.filter);
-    auto scanned = scanner.scan(options.sourceRoot, cancel, progress);
-    auto selection = FilterEngine{}.apply(scanned, options.filter, options.sourceRoot, cancel);
+    ArchiveEntry subject;
+    subject.path = name;
+    subject.type = info.type;
+    subject.metadata = MetadataService(disk).readMetadata(options.sourceRoot);
+    if (!directory) subject.dataLen = info.size;
     std::vector<ScannedEntry> entries;
-    entries.reserve(selection.indices.size());
-    for (auto i : selection.indices) entries.push_back(std::move(scanned[i]));
+    entries.push_back({options.sourceRoot, std::move(subject)});
+    if (directory) {
+        auto scanned = scanner.scan(options.sourceRoot, cancel, progress);
+        if (!scanned.empty() || !options.filter.empty()) {
+            auto selection = FilterEngine{}.apply(scanned, options.filter, options.sourceRoot, cancel);
+            entries.reserve(1 + selection.indices.size());
+            for (auto i : selection.indices) {
+                auto& entry = scanned[i].entry;
+                entry.path = name + "/" + entry.path;
+                if (entry.type == EntryType::HARDLINK) {
+                    entry.linkTarget = name + "/" + *entry.linkTarget;
+                    entry.dataLen = entry.linkTarget->size();
+                }
+                entries.push_back(std::move(scanned[i]));
+            }
+        }
+    } else {
+        progress.report(Phase::SCAN, 0, 0, name, true);
+    }
     for (const auto& item : entries) {
         cancel.check();
         if (!SpecialFileHandler::isSupported(item.entry.type)) {
@@ -95,12 +118,36 @@ BackupResult BackupService::backup(const BackupOptions& input, ProgressReporter&
         }
     }
 
-    TemporaryArchive temp(disk, output);
+    if (options.shouldStore && !options.shouldStore(entries)) return {};
+    return storage->save(options, entries, progress, cancel);
+}
+
+FileHandle ArchiveStorage::prepare(BackupOptions& options, const FileInfo& info) const {
+    options.archivePath = disk.absolutePath(options.archivePath);
+    auto output = fs::u8path(options.archivePath);
+    auto parent = output.parent_path();
+    auto targetLock = disk.lockDirectory(parent.u8string(), FILE_ADD_FILE);
+    if (info.type == EntryType::DIRECTORY && PathValidator::within(disk.finalPath(options.sourceRoot), disk.finalPath(parent.u8string()))) {
+        throw Error(ErrorCode::INVALID_ARG, "请将归档保存在源目录之外", options.archivePath);
+    }
+    if (disk.exists(options.archivePath)) {
+        auto target = disk.fileInfo(options.archivePath);
+        if (target.id == info.id || options.overwrite == OverwritePolicy::FAIL ||
+            target.type != EntryType::REGULAR) {
+            throw Error(ErrorCode::CONFLICT, "目标归档与源相同、已存在或类型错误", options.archivePath);
+        }
+    }
+    return targetLock;
+}
+
+BackupResult ArchiveStorage::save(const BackupOptions& options, const std::vector<ScannedEntry>& entries,
+                                  ProgressReporter& progress, const CancelToken& cancel) const {
+    TemporaryArchive temp(disk, fs::u8path(options.archivePath));
     auto writer = archives.createWriter(std::move(temp.file), options.archive, temp.path);
     auto bytes = detail::writeEntries(entries, *writer, progress, cancel);
     writer->finish(cancel);
     cancel.check();
-    return {temp.commit(options), entries.size(), bytes, temp.id};
+    return {{temp.commit(options), temp.id}, entries.size(), bytes};
 }
 
 } // namespace bm

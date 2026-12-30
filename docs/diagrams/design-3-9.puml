@@ -25,7 +25,10 @@ skinparam ranksep 55
 class QWidget
 class MainWindow {
  +switchPage()
- +confirmExit()
+ +requestExit()
+ +endSession()
+ #closeEvent(event)
+ -confirmExit()
 }
 class TaskProgressDialog {
  -currentPhase
@@ -50,26 +53,18 @@ class VerifyPage {
  +showResult()
 }
 class SchedulePage {
- -schedules
- +saveSchedule()
- +removeSchedule()
-}
-class RealtimePage {
- -watchDir
- -sessionState
- +startMonitoring()
- +stopMonitoring()
+ -model : ScheduleTableModel
+ +refresh()
+ -operate(row, menu)
 }
 class CoreClient {
  +runBackup(options)
  +runRestore(options)
  +runVerify(options)
- +scheduleAdd(config)
- +scheduleList()
- +scheduleRemove(id)
- +scheduleSetSecret(id, password)
- +realtimeStart(config)
- +realtimeStop(id)
+ +scheduleExecute(id, done)
+ +closeState()
+ +shutdown()
+ +cancelScheduled()
  +cancelCurrent()
  {static} -onProgress(info)
 }
@@ -85,16 +80,46 @@ QWidget <|-- MainWindow
 MainWindow *-- BackupPage
 MainWindow *-- RestorePage
 MainWindow *-- VerifyPage
-MainWindow *-- SchedulePage
-MainWindow *-- RealtimePage
+MainWindow *-- "2" SchedulePage
+MainWindow *-- TrayController
+class TrayController {
+ +restore()
+ +hideWindow(notify)
+}
+class LoginStartup {
+ +enabled()
+ +setEnabled(on)
+}
+class ScheduleTableModel {
+ +setTask(row, config)
+}
+class ScheduleProgressDialog {
+ +display(config)
+}
+SchedulePage ..> LoginStartup
+SchedulePage ..> ScheduleEditDialog
+SchedulePage ..> ScheduleHistoryDialog
+SchedulePage ..> ScheduleProgressDialog
+SchedulePage ..> ScheduleDetailDialog
+SchedulePage *-- ScheduleTableModel
 MainWindow *-- TaskProgressDialog
 BackupPage ..> CoreClient
 RestorePage ..> CoreClient
 VerifyPage ..> CoreClient
 SchedulePage ..> CoreClient
-RealtimePage ..> CoreClient
 TaskProgressDialog ..> CoreClient
-CoreClient *-- "0..1" QThread
+class CloseDialog {
+ +choose() : CloseChoice
+}
+class CloseState {
+ +enabledTasks : int
+ +executing : bool
+ +automatic() : bool
+}
+MainWindow ..> CloseDialog
+CloseDialog ..> CloseState
+CoreClient ..> CloseState
+CoreClient *-- "0..5" QThread
 CoreClient --> "0..1" bm_cancel
 CoreClient ..> bm_progress
 @enduml

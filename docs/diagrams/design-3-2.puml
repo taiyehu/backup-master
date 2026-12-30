@@ -64,7 +64,18 @@ BackupService ..> BackupOptions
 BackupService --> "1" DirectoryScanner
 BackupService --> "1" FilterEngine
 BackupService .left.> TaskCoordinator
-BackupService .right.> ArchiveFactory
+interface IBackupStorage {
+ +save(options, entries, progress, cancel) : BackupResult
+}
+class ArchiveStorage
+class ArchiveReference {
+ +archivePath : String
+ +identity : FileId
+}
+BackupService --> IBackupStorage
+ArchiveStorage ..|> IBackupStorage
+ArchiveStorage ..> ArchiveFactory
+ArchiveStorage ..> ArchiveReference
 BackupOptions --> "1" FilterCriteria
 DirectoryScanner ..> ScannedEntry
 FilterEngine ..> ScannedEntry

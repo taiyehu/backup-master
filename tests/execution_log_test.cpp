@@ -31,7 +31,7 @@ TEST_F(FileFixture, AutomaticIdentityAndSecret) {
     ScheduleConfig c;
     c.archiveDir = root;
     c.sourceRoot = root + "/src";
-    c.namePrefix = "daily";
+    c.name = "daily";
     c.taskId = newTaskId();
     c.encrypted = true;
     ProgressReporter progress;

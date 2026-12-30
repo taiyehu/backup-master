@@ -35,7 +35,7 @@ void deriveKey(std::string_view password, CipherParameters& parameters, Key& key
 
 AesCbcCipher::AesCbcCipher(CipherMode mode, std::string_view password, CipherParameters& parameters)
     : context(EVP_CIPHER_CTX_new(), EVP_CIPHER_CTX_free), encrypt(mode == CipherMode::ENCRYPT) {
-    if (password.empty()) throw Error(ErrorCode::PASSWORD, "密码错误或归档已损坏");
+    if (password.empty()) throw Error(ErrorCode::PASSWORD_REQUIRED, "请提供密码");
     if (!parameters.kdfIterations) throw Error(ErrorCode::FORMAT, "密钥派生参数无效");
     if (encrypt && (RAND_bytes(parameters.iv.data(), 16) != 1 || RAND_bytes(parameters.salt.data(), 16) != 1)) {
         throw Error(ErrorCode::INTERNAL, "生成随机参数失败");
@@ -66,7 +66,7 @@ size_t AesCbcCipher::final(void* output) {
     int n{};
     auto owner = std::move(context);
     if (EVP_CipherFinal_ex(owner.get(), static_cast<unsigned char*>(output), &n) != 1) {
-        if (!encrypt) throw Error(ErrorCode::PASSWORD, "密码错误或归档已损坏");
+        if (!encrypt) throw Error(ErrorCode::INTEGRITY, "归档解密填充校验失败");
         throw Error(ErrorCode::INTERNAL, "加密收尾失败");
     }
     return n;

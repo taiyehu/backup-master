@@ -1,4 +1,5 @@
 #include "archive_factory.h"
+#include "archive_auth.h"
 #include "core/codec/stream/cipher_stream.h"
 #include "core/codec/stream/compression_stream.h"
 #include "bkm_format.h"
@@ -13,15 +14,16 @@ using namespace bkm;
 
 class BkmArchiveReader final : public ArchiveReader {
 public:
-    BkmArchiveReader(FileHandle& file, std::string path, std::string_view password)
+    BkmArchiveReader(FileHandle& file, std::string path, std::string_view password, const CancelToken* cancel)
         : name(std::move(path)), input(file, name) {
         input.rewind();
         LARGE_INTEGER size{};
         if (!GetFileSizeEx(file.get(), &size)) fileError(name, "获取归档长度", GetLastError());
-        std::array<char, 128> bytes{};
+        std::string bytes(size.QuadPart < LONGLONG(headerSize) ? size_t(size.QuadPart) : headerSize, 0);
         readExact(bytes.data(), bytes.size());
-        header = BkmFormat::parseHeader({bytes.data(), bytes.size()}, size.QuadPart);
+        header = BkmFormat::parseHeader(bytes, size.QuadPart);
         if (header.flags & 2) {
+            authenticate(bytes, password, cancel);
             CipherParameters parameters{header.iv, header.salt, header.kdfIterations};
             auto cipher = CodecFactory::createCipher(CipherAlgo::AES_256_CBC, CipherMode::DECRYPT,
                                                       password, parameters);
@@ -52,6 +54,7 @@ public:
             bytes.resize(30 + variable);
             consume(bytes.data() + 30, variable);
             auto e = BkmFormat::parseEntry(bytes, h);
+            BkmFormat::validateSubject(e, !count);
             current = e.path;
             paths.insert(current, e.type == EntryType::DIRECTORY);
             if (h.dataLen > header.plaintextSize - processed) {
@@ -74,10 +77,6 @@ public:
             return e;
         } catch (const Error& error) {
             ended = true;
-            if (decryption && !count && (error.code() == ErrorCode::FORMAT ||
-                                         error.code() == ErrorCode::INTEGRITY)) {
-                throw Error(ErrorCode::PASSWORD, "密码错误或归档已损坏");
-            }
             if (!error.object().empty()) throw;
             throw Error(error.code(), error.what(), name + " 第 " + std::to_string(count + 1) + " 项");
         }
@@ -147,6 +146,31 @@ public:
     }
 
 private:
+    void authenticate(const std::string& bytes, std::string_view password, const CancelToken* cancel) {
+        Sha256Hasher hash;
+        for (;;) {
+            if (cancel) cancel->check();
+            auto n = input.read(buffer.data(), buffer.size());
+            if (!n) break;
+            hash.update(buffer.data(), n);
+        }
+        if (!Sha256Hasher::equals(hash.final(), header.cipherHash)) {
+            throw Error(ErrorCode::INTEGRITY, "归档数据已损坏，密文校验失败", name);
+        }
+        if (password.empty()) throw Error(ErrorCode::PASSWORD_REQUIRED, "该归档已加密，请输入密码", name);
+        ArchiveAuth auth;
+        auth.derive(password, header);
+        if (!Sha256Hasher::equals(auth.passwordTag(), header.passwordTag)) {
+            throw Error(ErrorCode::PASSWORD, "密码错误，请重新输入", name);
+        }
+        if (!Sha256Hasher::equals(auth.headerTag(bytes), header.authTag)) {
+            throw Error(ErrorCode::INTEGRITY, "归档认证失败，请核查归档与密码", name);
+        }
+        if (cancel) cancel->check();
+        input.rewind();
+        readExact(buffer.data(), headerSize);
+    }
+
     void ensureActive() const {
         if (ended) throw Error(ErrorCode::INVALID_ARG, "归档读取已结束", name);
     }
@@ -188,9 +212,9 @@ private:
 };
 
 std::unique_ptr<ArchiveReader> ArchiveFactory::createReader(FileHandle& file, std::string_view password,
-                                                           std::string path) const {
+                                                           std::string path, const CancelToken* cancel) const {
     try {
-        return std::make_unique<BkmArchiveReader>(file, path, password);
+        return std::make_unique<BkmArchiveReader>(file, path, password, cancel);
     } catch (const Error& e) {
         if (!e.object().empty()) throw;
         throw Error(e.code(), e.what(), std::move(path));

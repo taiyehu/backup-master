@@ -1,5 +1,6 @@
 #include "execution_log.h"
 #include "user_lock.h"
+#include "core/codec/crypto/checksum.h"
 #include "core/archive/stream/file_stream.h"
 #include <sstream>
 #include <iomanip>
@@ -13,26 +14,70 @@ std::string archiveName(const ScheduleConfig& c, int64_t now) {
     std::tm time{};
     if (localtime_s(&time, &now)) throw Error(ErrorCode::INVALID_ARG, "执行时间无效");
     std::ostringstream out;
-    out << c.archiveDir << "/" << c.namePrefix << "-";
-    if (!c.taskId.empty()) out << c.taskId << "-";
+    out << c.archiveDir << "/" << (c.taskId.empty() ? c.namePrefix : c.name) << "-";
     out << std::put_time(&time, "%Y%m%d-%H%M%S") << ".bkm";
     return out.str();
 }
 
+namespace {
+std::string summary(const ScheduleConfig& config, const std::vector<ScannedEntry>& entries,
+                    const CancelToken& cancel) {
+    Sha256Hasher hash;
+    auto append = [&](const std::string& text) { hash.update(text.c_str(), text.size() + 1); };
+    auto stable = config;
+    stable.enabled = true;
+    append(serializeConfig(stable));
+    for (const auto& item : entries) {
+        cancel.check();
+        const auto& e = item.entry;
+        append(e.path);
+        append(std::to_string(int(e.type)));
+        append(std::to_string(e.dataLen));
+        append(e.linkTarget.value_or(""));
+        if (e.metadata) {
+            append(std::to_string(e.metadata->lastWriteTime));
+            append(std::to_string(e.metadata->creationTime));
+            append(std::to_string(e.metadata->attributes));
+        }
+    }
+    std::ostringstream out;
+    for (auto byte : hash.final()) out << std::hex << std::setfill('0') << std::setw(2) << int(byte);
+    return out.str();
+}
+} // namespace
+
 ExecutionRecord runAutomatic(const ScheduleConfig& c, std::string_view password,
-                             BackupService& backups, ProgressReporter& progress) {
+                             BackupService& backups, ProgressReporter& progress, CancelToken* token,
+                             const ExecutionRecord* previous) {
     ExecutionRecord result;
     result.taskId = c.taskId;
+    result.started = std::time(nullptr);
     try {
         if (c.encrypted && password.empty()) throw Error(ErrorCode::PASSWORD, "缺少会话密码");
         CancelToken cancel;
+        FileSystemAdapter disk;
+        if (disk.fileInfo(c.sourceRoot).type != (c.singleFile ? EntryType::REGULAR : EntryType::DIRECTORY))
+            throw Error(ErrorCode::CONFLICT, "备份源类型已改变，请重新编辑任务");
+        auto sourceLock = c.singleFile ? disk.openRead(c.sourceRoot) : disk.lockDirectory(c.sourceRoot, FILE_LIST_DIRECTORY);
         BackupOptions options{c.sourceRoot, archiveName(c, std::time(nullptr)), c.overwrite, c.filter};
         options.archive.compression = c.compression;
         if (c.encrypted) {
             options.archive.cipher = CipherAlgo::AES_256_CBC;
             options.archive.password = password;
         }
-        auto saved = backups.backup(options, progress, cancel);
+        if (c.realtime) {
+            options.shouldStore = [&](const auto& entries) {
+                result.baseline = summary(c, entries, token ? *token : cancel);
+                if (previous && previous->baseline == result.baseline) {
+                    try {
+                        auto info = disk.fileInfo(previous->archive);
+                        result.unchanged = info.type == EntryType::REGULAR && info.id == previous->identity;
+                    } catch (const Error&) {} // 原归档缺失或不可访问，需要重建。
+                }
+                return !result.unchanged;
+            };
+        }
+        auto saved = backups.backup(options, progress, token ? *token : cancel);
         result.archive = saved.archivePath;
         result.identity = saved.identity;
         result.message = "备份成功";
@@ -58,7 +103,9 @@ void ExecutionLog::append(ExecutionRecord record) {
     std::ostringstream line;
     line << record.time << ' ' << std::quoted(record.taskId) << ' ' << int(record.code)
          << ' ' << std::quoted(record.message) << ' ' << std::quoted(record.archive)
-         << ' ' << record.identity.first << ' ' << record.identity.second << '\n';
+         << ' ' << record.identity.first << ' ' << record.identity.second << ' ' << record.started << ' ' << record.immediate;
+    if (!record.baseline.empty()) line << ' ' << record.baseline;
+    line << '\n';
     auto bytes = line.str();
     UserLock processLock(L"log");
     FileSystemAdapter disk;
@@ -99,7 +146,9 @@ std::vector<ExecutionRecord> ExecutionLog::history() const {
         int code{};
         if (in.eof() || !(row >> r.time >> std::quoted(r.taskId) >> code >> std::quoted(r.message)
                   >> std::quoted(r.archive) >> r.identity.first >> r.identity.second) ||
-            row.peek() != EOF || code < 0 || code > int(ErrorCode::INTERNAL)) continue;
+            (row.peek() != EOF && !(row >> r.started >> r.immediate)) || code < 0 || code > int(ErrorCode::INTERNAL)) continue;
+        if (row.peek() != EOF && (!(row >> r.baseline) || r.baseline.size() != 64 ||
+            r.baseline.find_first_not_of("0123456789abcdef") != std::string::npos || row.peek() != EOF)) continue;
         r.code = ErrorCode(code);
         records.push_back(std::move(r));
     }

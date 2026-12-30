@@ -14,61 +14,73 @@ CoreClient::~CoreClient() {
         worker->wait();
         delete worker;
     }
-    for (auto pending : {historyWorker, stopWorker}) {
+    for (auto pending : {stopWorker, scheduleWorker}) {
         if (pending) {
             pending->wait();
             delete pending;
         }
     }
-    if (realtimeId) bm_realtime_stop(realtimeId, nullptr);
     if (schedulerRunning) bm_scheduler_stop(nullptr);
     bm_cancel_destroy(token);
 }
 
-void CoreClient::onRealtimeProgress(const bm_progress* info, void* context) {
-    try {
-        auto client = static_cast<CoreClient*>(context);
-        emit client->realtimeProgress(QString("实时备份  %1 / %2 字节  %3")
-            .arg(info->processed_bytes).arg(info->total_bytes).arg(QString::fromUtf8(info->current_path)));
-    } catch (...) {}
+void CoreClient::scheduleExecute(QByteArray id, std::function<void(int, QString)> done) {
+    if (scheduleWorker || stopWorker) {
+        done(BM_ERR_BUSY, "任务忙碌，请稍后重试");
+        return;
+    }
+    auto error = std::make_shared<bm_error>();
+    immediateId = id;
+    scheduleWorker = QThread::create([id, error] {
+        error->code = bm_schedule_execute(id.constData(), error.get());
+    });
+    connect(scheduleWorker, &QThread::finished, this, [this, error, done = std::move(done)] {
+        scheduleWorker->wait();
+        delete scheduleWorker;
+        scheduleWorker = nullptr;
+        immediateId.clear();
+        done(error->code, QString::fromUtf8(error->message));
+        emit backgroundFinished();
+    }, Qt::QueuedConnection);
+    scheduleWorker->start();
 }
 
-void CoreClient::runManagement(std::function<int(bm_error&)> work,
-                               std::function<void(int, QString)> done) {
-    if (busy()) return;
-    auto result = std::make_shared<bm_error>();
-    worker = QThread::create([work = std::move(work), result] {
-        try {
-            int code = work(*result);
-            result->code = code;
-        } catch (...) {
-            result->code = BM_ERR_INTERNAL;
-        }
-    });
-    connect(worker, &QThread::finished, this, [this, result, done = std::move(done)] {
-        worker->wait();
-        delete worker;
-        worker = nullptr;
-        done(result->code, QString::fromUtf8(result->message));
-        if (!worker) emit managementBusy(false);
-    }, Qt::QueuedConnection);
-    emit managementBusy(true);
-    worker->start();
+CloseState CoreClient::closeState() const {
+    CloseState state;
+    state.executing = token || scheduleWorker;
+    if (!schedulerRunning) return state;
+    bm_schedule_list_result* raw{};
+    bm_error error{};
+    if (bm_automation_list(&raw, &error)) {
+        state.error = QString::fromUtf8(error.message);
+        if (state.error.isEmpty()) state.error = "无法读取自动任务";
+        return state;
+    }
+    std::unique_ptr<void, decltype(&bm_free)> owner(raw, bm_free);
+    for (uint64_t i = 0; i < raw->count; ++i) {
+        const auto& task = raw->items[i];
+        if (task.enabled && !task.credential_error) ++state.enabledTasks;
+        if (task.local && task.running) state.executing = true;
+    }
+    return state;
+}
+
+void CoreClient::cancelScheduled() {
+    if (!immediateId.isEmpty()) bm_schedule_cancel(immediateId.constData(), nullptr);
+    if (!schedulerRunning) return;
+    bm_schedule_list_result* raw{};
+    if (bm_automation_list(&raw, nullptr)) return;
+    std::unique_ptr<void, decltype(&bm_free)> owner(raw, bm_free);
+    for (uint64_t i = 0; i < raw->count; ++i) {
+        const auto& task = raw->items[i];
+        if (task.local && task.running) bm_schedule_cancel(task.task_id, nullptr);
+    }
 }
 
 void CoreClient::shutdown() {
-    if (stopWorker) return;
-    auto session = realtimeId;
-    auto scheduler = schedulerRunning;
+    if (!schedulerRunning || stopWorker) return;
     auto error = std::make_shared<bm_error>();
-    stopWorker = QThread::create([session, scheduler, error] {
-        if (session) {
-            int code = bm_realtime_stop(session, error.get());
-            if (code && code != BM_ERR_NOT_FOUND) return;
-            *error = {};
-        }
-        if (scheduler) bm_scheduler_stop(error.get());
-    });
+    stopWorker = QThread::create([error] { error->code = bm_scheduler_stop(error.get()); });
     connect(stopWorker, &QThread::finished, this, [this, error] {
         stopWorker->wait();
         delete stopWorker;
@@ -77,40 +89,10 @@ void CoreClient::shutdown() {
             emit shutdownFailed(QString::fromUtf8(error->message));
             return;
         }
-        realtimeId = 0;
         schedulerRunning = false;
         emit backgroundFinished();
     }, Qt::QueuedConnection);
     stopWorker->start();
-}
-
-void CoreClient::readHistory(std::function<void(QString)> done) {
-    if (draining() || busy()) return;
-    auto text = std::make_shared<QString>();
-    historyWorker = QThread::create([text] {
-        bm_execution_list* logs{};
-        bm_error error{};
-        if (bm_execution_log_recent(10, &logs, &error)) {
-            *text = QString::fromUtf8(error.message);
-            return;
-        }
-        std::unique_ptr<void, decltype(&bm_free)> owner(logs, bm_free);
-        QStringList lines;
-        for (uint64_t i = 0; i < logs->count; ++i) {
-            const auto& r = logs->items[i];
-            lines << QDateTime::fromSecsSinceEpoch(r.time).toString("MM-dd HH:mm:ss") +
-                "  " + QString::fromUtf8(r.message) + "  " + QString::fromUtf8(r.archive);
-        }
-        *text = lines.join('\n');
-    });
-    connect(historyWorker, &QThread::finished, this, [this, text, done = std::move(done)] {
-        historyWorker->wait();
-        delete historyWorker;
-        historyWorker = nullptr;
-        if (!busy() && !text->isEmpty()) done(*text);
-        emit backgroundFinished();
-    }, Qt::QueuedConnection);
-    historyWorker->start();
 }
 
 void CoreClient::cancelCurrent() {
@@ -194,15 +176,16 @@ void CoreClient::start(Operation operation, QString first, QString second, Optio
                 restored.struct_size = sizeof(restored);
                 result->code = bm_restore_execute(&options, &restored, onProgress, this, token, &error);
                 std::unique_ptr<void, decltype(&bm_free)> owner(restored.rollback, bm_free);
+                std::unique_ptr<void, decltype(&bm_free)> actual(restored.actual_path, bm_free);
                 if (!result->code) {
                     result->message = QString("还原成功，共 %1 个文件、%2 个目录。\n%3")
-                        .arg(restored.file_count).arg(restored.directory_count).arg(QString::fromUtf8(b));
+                        .arg(restored.file_count).arg(restored.directory_count).arg(QString::fromUtf8(restored.actual_path));
                 }
                 std::unique_ptr<void, decltype(&bm_free)> warnings(restored.warnings, bm_free);
                 if (restored.warnings) {
                     for (uint64_t i = 0; i < restored.warnings->count; ++i) {
                         auto& item = restored.warnings->items[i];
-                        result->message += QString("\n元数据警告 %1：%2").arg(QString::fromUtf8(item.path),
+                        result->message += QString("\n还原警告 %1：%2").arg(QString::fromUtf8(item.path),
                                                                           QString::fromUtf8(item.reason));
                     }
                 }
@@ -216,7 +199,7 @@ void CoreClient::start(Operation operation, QString first, QString second, Optio
             }
             if (result->code) {
                 result->message.prepend(QString::fromUtf8(error.message));
-                if (result->code != BM_ERR_CANCELLED) {
+                if (result->code == BM_ERR_IO || result->code == BM_ERR_NOT_FOUND) {
                     result->message += "\n请检查路径、文件状态与访问权限后重试。";
                 }
             }

@@ -219,6 +219,15 @@ function Remove-UnusedMemberRows($Doc, [int]$MemberCount) {
     }
 }
 
+function Remove-ReportHeaderRule($Doc) {
+    # Word 装配后生成的空页眉会继承模板的段落下边框。仅修改工作副本的页眉样式。
+    $wdStyleHeader = -32
+    $wdBorderBottom = -3
+    $wdLineStyleNone = 0
+    $headerStyle = $Doc.Styles.Item($wdStyleHeader)
+    $headerStyle.ParagraphFormat.Borders.Item($wdBorderBottom).LineStyle = $wdLineStyleNone
+}
+
 function Update-PageFields($Doc) {
     $Doc.Fields.Update() | Out-Null
     foreach ($section in $Doc.Sections) {
@@ -422,6 +431,7 @@ try {
         $doc.Bookmarks.Item($section.Bookmark).Range.InsertFile($section.Docx)
     }
 
+    Remove-ReportHeaderRule $doc
     Update-PageFields $doc
     Assert-NoHeadingList $doc
 

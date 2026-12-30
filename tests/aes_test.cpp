@@ -27,7 +27,7 @@ TEST(AesCbc, IndependentVector) {
         truncated.final(plain);
         FAIL();
     } catch (const Error& e) {
-        EXPECT_EQ(e.code(), ErrorCode::PASSWORD);
+        EXPECT_EQ(e.code(), ErrorCode::INTEGRITY);
     }
 }
 

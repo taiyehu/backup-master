@@ -20,7 +20,7 @@ static_assert(static_cast<int>(EntryType::SOCKET) == 7);
 
 TEST(ArchiveTypes, DefaultsAndOwnedFields) {
     bkm::ArchiveHeader header;
-    EXPECT_EQ(header.formatVersion, 2);
+    EXPECT_EQ(header.formatVersion, 3);
     EXPECT_EQ(header.flags, 0);
     EXPECT_EQ(header.cipherAlgo, 0);
     EXPECT_EQ(bkm::MetadataRecord{}.metaVersion, 1);

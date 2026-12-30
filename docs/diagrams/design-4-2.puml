@@ -42,6 +42,7 @@ participant "恢复读取器 : ArchiveReader" as D
 A -> R : restore()
 activate R
 R -> R : 校验目标并保持归档只读句柄
+R -> V : [加密] 检查密文、密码及认证标签
 R -> V : scan(progress, cancel, onEntry)
 loop [第一遍 · 条目校验通过]
  V -> R : onEntry(条目描述, 序号)
@@ -56,6 +57,7 @@ break [路径或引用无效]
  R -->> A : 拒绝还原，目标目录未修改
 end
 P -->> R : RestorePlan
+R -> R : 按唯一对象名检查冲突并准备空解包目录
 R -> R : 重置同一句柄，创建恢复读取器
 R -> G : [创建目录后] trackCreated()
 loop [第二遍 · 按归档顺序恢复]
@@ -66,8 +68,8 @@ end
 R -> D : finish()
 alt [校验、链接与元数据处理成功]
  R -> R : 创建并登记链接，恢复目录元数据
- R -> G : commit()
- R -->> A : 恢复统计与警告
+ R -> G : publish(stageIndex, target)
+ R -->> A : 实际路径、恢复统计与警告
 else 写入阶段失败或取消
  R -> G : rollback()
  G -->> R : RollbackReport

@@ -36,29 +36,36 @@ skinparam maxMessageSize 210
 actor 用户 as U
 participant "界面 / CLI" as A
 participant ": BackupScheduler" as S
+participant ": CredentialStore" as C
 participant ": ScheduleStore" as D
 participant ": BackupService" as B
 participant ": RetentionManager" as R
 participant ": ExecutionLog" as L
 U -> A : 配置计划与保留规则
 A -> S : addSchedule(config, expectedRevision)
-S -> S : 分配任务 UUID
+S -> S : 校验任务名称并分配 UUID
+opt [启用加密]
+ S -> C : protect(id, password)
+end
 S -> D : save(configs, expectedRevision)
+D -> D : 检查名称唯一性
 D -->> S : 新版本号或错误
 break [配置冲突或保存失败]
  S -->> A : 保留原配置并报告错误
 end
 S -->> A : 任务 ID 与新版本号
-opt [启用加密且当前进程负责调度]
- A -> S : setSessionSecret(id, password)
-end
-... 调度线程准备分派 ...
+... 自动到期或立即备份 ...
 S -> D : load()
 D -->> S : 最新配置与版本号
 break [读取失败或任务已失效]
  S -> L : 记录未分派原因
 end
-S -> S : 更新下次执行时间
+opt [自动到期]
+ S -> S : 更新下次执行时间
+end
+opt [加密任务]
+ S -> C : read(config)
+end
 alt [工作线程忙或缺少密码]
  S -> L : 记录跳过或失败
 else 交接任务快照

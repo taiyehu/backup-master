@@ -45,6 +45,7 @@ public:
     void remove(const Path& path) const;
     FileId identity(HANDLE handle, const Path& path) const;
     void removeCreated(const Path& path, FileId expected) const;
+    void publish(const Path& path, FileId expected, const Path& target) const;
     void removeArchive(const Path& path, FileId expected) const;
     Path commitArchive(const Path& temp, const Path& target, OverwritePolicy policy) const;
 };

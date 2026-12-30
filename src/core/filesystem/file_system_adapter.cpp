@@ -11,6 +11,11 @@ namespace bm {
 [[noreturn]] void fileError(const std::string& path, const char* operation, DWORD code) {
     ErrorCode category = ErrorCode::IO;
     switch (code) {
+    case ERROR_DISK_FULL:
+    case ERROR_HANDLE_DISK_FULL:
+        throw Error(ErrorCode::IO, "磁盘空间不足", path);
+    case ERROR_ACCESS_DENIED:
+        throw Error(ErrorCode::IO, std::string(operation) + "失败，请检查访问权限", path);
     case ERROR_PATH_NOT_FOUND:
     case ERROR_FILE_NOT_FOUND:
         category = ErrorCode::NOT_FOUND;
@@ -308,6 +313,23 @@ void FileSystemAdapter::remove(const Path& path) const {
     if (!(attrs & FILE_ATTRIBUTE_DIRECTORY ? RemoveDirectoryW(name.c_str())
                                           : DeleteFileW(name.c_str()))) {
         fileError(path, "删除对象", GetLastError());
+    }
+}
+
+void FileSystemAdapter::publish(const Path& path, FileId expected, const Path& target) const {
+    auto handle = openAttributes(path, DELETE | FILE_READ_ATTRIBUTES);
+    if (identity(handle.get(), path) != expected) {
+        throw Error(ErrorCode::CONFLICT, "解包对象已被替换", path);
+    }
+    auto name = nativePath(target);
+    auto bytes = DWORD(name.size() * sizeof(wchar_t));
+    std::vector<unsigned char> buffer(sizeof(FILE_RENAME_INFO) + bytes);
+    auto info = reinterpret_cast<FILE_RENAME_INFO*>(buffer.data());
+    info->ReplaceIfExists = FALSE;
+    info->FileNameLength = bytes;
+    memcpy(info->FileName, name.data(), bytes);
+    if (!SetFileInformationByHandle(handle.get(), FileRenameInfo, info, DWORD(buffer.size()))) {
+        fileError(target, "提交还原对象", GetLastError());
     }
 }
 

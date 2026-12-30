@@ -1,4 +1,5 @@
 #include "file_fixture.h"
+#include "core/operations/restore/restore_service.h"
 #include "core/archive/archive_factory.h"
 #include "core/archive/stream/file_stream.h"
 #include "core/codec/crypto/checksum.h"
@@ -10,11 +11,14 @@ namespace {
 // 用 Python struct 小端打包，zlib.crc32 和 hashlib.sha256 独立生成，文件 x 内容 abc。
 std::string sample() {
     std::string hex =
-        "424b4d4101000000000000000000000001000000000000002200000000000000"
+        "424b4d4103000000000000000000000001000000000000002200000000000000"
         "2200000000000000000000000000000000000000000000000000000000000000"
         "000000000000000000000000000000008551d0dbddcc8144308fbeead8ff8987"
-        "7f5e70b10786fff3fe324119504b380683d31b1d000000000000000000000000"
-        "01000100000003000000000000000000000000000000c2412435780ab5d978616263";
+        "7f5e70b10786fff3fe324119504b380600000000000000000000000000000000"
+        "0000000000000000000000000000000000000000000000000000000000000000"
+        "0000000000000000000000000000000000000000000000000000000000000000"
+        "00000000000000000000000000000000c4b5e3d7010001000000030000000000"
+        "00000000000000000000c2412435780ab5d978616263";
     std::string bytes;
     for (size_t i = 0; i < hex.size(); i += 2) {
         bytes += static_cast<char>(std::stoi(hex.substr(i, 2), nullptr, 16));
@@ -23,8 +27,8 @@ std::string sample() {
 }
 
 void seal(std::string& bytes) {
-    auto crc = Crc32::compute(bytes.data(), 112);
-    std::memcpy(bytes.data() + 112, &crc, 4);
+    auto crc = Crc32::compute(bytes.data(), 208);
+    std::memcpy(bytes.data() + 208, &crc, 4);
 }
 
 class ChangingSource : public IByteSource {
@@ -49,38 +53,43 @@ protected:
     CancelToken cancel;
 };
 
-TEST_F(ArchiveIO, V2StreamingAndRewind) {
+TEST_F(ArchiveIO, V3StreamingAndRewind) {
     auto path = root + "/out";
     put(root + "/in", std::string(140000, 'x'));
     auto input = fs.openRead(root + "/in");
     FileByteSource source(input, "in");
     auto writer = factory.createWriter(fs.createWrite(path));
     ArchiveEntry e;
-    e.path = "a";
+    e.path = "d";
+    e.type = EntryType::DIRECTORY;
+    writer->writeEntry(e, nullptr, cancel);
+    e.type = EntryType::REGULAR;
+    e.path = "d/a";
     e.dataLen = 140000;
     writer->writeEntry(e, &source, cancel);
     e.type = EntryType::HARDLINK;
-    e.path = "b";
-    e.linkTarget = "a";
-    e.dataLen = 1;
+    e.path = "d/b";
+    e.linkTarget = "d/a";
+    e.dataLen = 3;
     writer->writeEntry(e, nullptr, cancel);
     writer->finish(cancel);
     EXPECT_THROW(writer->finish(cancel), Error);
     auto file = fs.openRead(path);
     auto reader = factory.createReader(file);
-    EXPECT_EQ(reader->info().version, 2);
-    ASSERT_EQ(reader->nextEntry()->path, "a");
+    EXPECT_EQ(reader->info().version, 3);
+    ASSERT_EQ(reader->nextEntry()->path, "d");
+    ASSERT_EQ(reader->nextEntry()->path, "d/a");
     char c{};
     ASSERT_EQ(reader->readEntryData(&c, 1), 1u);
     EXPECT_EQ(c, 'x');
-    EXPECT_EQ(reader->nextEntry()->linkTarget, "a");
+    EXPECT_EQ(reader->nextEntry()->linkTarget, "d/a");
     EXPECT_FALSE(reader->nextEntry());
     reader->finish();
     reader = factory.createReader(file);
     uint64_t calls = 0;
     auto result = reader->scan(progress, cancel, [&](const auto&, auto i) { EXPECT_EQ(i, calls++); });
-    EXPECT_EQ(calls, 2u);
-    EXPECT_EQ(result.plaintextSize, 140063u);
+    EXPECT_EQ(calls, 3u);
+    EXPECT_EQ(result.plaintextSize, 140100u);
 }
 
 TEST_F(ArchiveIO, RejectChangedSourceAndCancellation) {
@@ -100,12 +109,19 @@ TEST_F(ArchiveIO, RejectChangedSourceAndCancellation) {
     fs.remove(root + "/out");
 }
 
-TEST_F(ArchiveIO, IndependentV1AndScanCancellation) {
+TEST_F(ArchiveIO, RestoreIndependentV3IntoOccupiedLocation) {
+    put(root + "/renamed.bkm", sample());
+    RestoreService(factory).restore({root + "/renamed.bkm", root}, progress, cancel);
+    EXPECT_EQ(get(root + "/x"), "abc");
+    EXPECT_EQ(get(root + "/renamed.bkm"), sample());
+}
+
+TEST_F(ArchiveIO, IndependentV3AndScanCancellation) {
     auto path = root + "/in";
     put(path, sample());
     auto file = fs.openRead(path);
     auto reader = factory.createReader(file);
-    EXPECT_EQ(reader->info().version, 1);
+    EXPECT_EQ(reader->info().version, 3);
     EXPECT_EQ(reader->nextEntry()->path, "x");
     char data[4]{};
     EXPECT_EQ(reader->readEntryData(data, 4), 3u);
@@ -133,15 +149,39 @@ TEST_F(ArchiveIO, DamageAndCallbackOrdering) {
         EXPECT_EQ(seen, calls);
     };
     verify(sample().substr(0, 127), ErrorCode::FORMAT);
-    verify(sample().substr(0, 161), ErrorCode::FORMAT);
+    verify(sample().substr(0, 245), ErrorCode::FORMAT);
     verify(sample() + "!", ErrorCode::FORMAT);
-    for (int offset : {9, 16, 80, 158, 161}) {
+    for (int offset : {9, 16, 80, 242, 245}) {
         auto b = sample();
         b[offset] ^= 1;
         seal(b);
-        verify(b, offset == 80 || offset == 161 ? ErrorCode::INTEGRITY : ErrorCode::FORMAT,
+        verify(b, offset == 80 || offset == 245 ? ErrorCode::INTEGRITY : ErrorCode::FORMAT,
                offset == 80 ? 1 : 0);
     }
+}
+
+TEST_F(ArchiveIO, RejectMultipleObjectsOnRead) {
+    auto bytes = sample();
+    auto entry = bytes.substr(212);
+    entry[30] = 'y';
+    auto crc = Crc32::compute(entry.data() + 30, 1, Crc32::compute(entry.data(), 26));
+    std::memcpy(entry.data() + 26, &crc, 4);
+    bytes += entry;
+    bytes[16] = 2;
+    bytes[24] = bytes[32] = 68;
+    Sha256Hasher hash;
+    hash.update(bytes.data() + 212, 68);
+    auto digest = hash.final();
+    std::memcpy(bytes.data() + 80, digest.data(), digest.size());
+    seal(bytes);
+    auto path = root + "/multiple.bkm";
+    put(path, bytes);
+    auto file = fs.openRead(path);
+    auto reader = factory.createReader(file);
+    ASSERT_EQ(reader->nextEntry()->path, "x");
+    EXPECT_THROW(reader->nextEntry(), Error);
+    EXPECT_THROW(RestoreService(factory).restore({path, root + "/dest"}, progress, cancel), Error);
+    EXPECT_FALSE(fs.exists(root + "/dest"));
 }
 
 TEST_F(ArchiveIO, TransformMatrixAndTamper) {
@@ -170,11 +210,16 @@ TEST_F(ArchiveIO, TransformMatrixAndTamper) {
             EXPECT_EQ(reader->readEntryData(decoded.data(), decoded.size()), data.size());
             reader->finish();
             EXPECT_EQ(decoded, data);
+            auto dest = root + "/roundtrip";
+            auto restored = RestoreService(factory).restore({path, dest, MetadataMode::NONE, options.password},
+                                                            progress, cancel);
+            EXPECT_EQ(get(restored.actualPath), data);
+            fs.remove(restored.actualPath);
             if (cipher != CipherAlgo::NONE) {
                 EXPECT_EQ(bytes.find(entry.path), bytes.npos);
                 EXPECT_EQ(bytes.find("不可泄露的内容"), bytes.npos);
                 EXPECT_EQ(bytes.find(options.password), bytes.npos);
-                EXPECT_EQ((bytes.size() - 128) % 16, 0u);
+                EXPECT_EQ((bytes.size() - 212) % 16, 0u);
                 try {
                     factory.createReader(file, "错误")->scan(progress, cancel);
                     FAIL();

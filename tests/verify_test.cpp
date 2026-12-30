@@ -18,10 +18,10 @@ TEST_F(FileFixture, VerifyReadOnlyAndDamage) {
     auto original = get(file);
     VerifyService service(factory);
     auto result = service.verify({file, "secret"}, progress, cancel);
-    EXPECT_EQ(result.info.version, 2);
+    EXPECT_EQ(result.info.version, 3);
     EXPECT_EQ(result.info.compression, CompressionAlgo::HUFFMAN);
     EXPECT_EQ(result.info.cipher, CipherAlgo::AES_256_CBC);
-    EXPECT_EQ(result.scanned.entryCount, 1u);
+    EXPECT_EQ(result.scanned.entryCount, 2u);
     EXPECT_GT(result.scanned.plaintextSize, 8192u);
     EXPECT_THROW(service.verify({file, "wrong"}, progress, cancel), Error);
     EXPECT_EQ(get(file), original);

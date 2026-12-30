@@ -9,6 +9,11 @@ struct FilterCriteria {
     std::vector<EntryType> types;
     std::optional<uint64_t> minSize, maxSize;
     std::optional<int64_t> after, before;
+
+    bool empty() const noexcept {
+        return paths.empty() && excludedPaths.empty() && names.empty() && users.empty() &&
+               types.empty() && !minSize && !maxSize && !after && !before;
+    }
 };
 
 struct FilterResult {

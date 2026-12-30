@@ -48,6 +48,7 @@ end
 F -->> V : 读取器
 V -> R : info()
 R -->> V : 归档信息
+R -> R : [加密] 检查密文、密码及认证标签
 V -> R : scan(progress, cancel, null)
 activate R
 loop [还有条目且未失败或取消]

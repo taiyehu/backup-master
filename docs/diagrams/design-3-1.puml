@@ -48,7 +48,13 @@ class BkmArchiveReader {
  -header : ArchiveHeader
  -currentEntry : ArchiveEntry [0..1]
 }
+class ArchiveAuth {
+ +derive(password, header)
+ +passwordTag()
+ +headerTag(bytes)
+}
 class BkmFormat {
+ +validateSubject(entry, first)
  +writeHeader(header : ArchiveHeader)
  +parseHeader(bytes) : ArchiveHeader
  +validateHeader(header : ArchiveHeader)
@@ -63,6 +69,9 @@ class ArchiveHeader {
  +cipherAlgo : uint8
  +entryCount : uint64
  +payloadHash : uint8 [32]
+ +cipherHash : uint8 [32]
+ +passwordTag : uint8 [32]
+ +authTag : uint8 [32]
 }
 class EntryHeader {
  +entryType : EntryType
@@ -88,6 +97,8 @@ ArchiveFactory ..> ArchiveWriter
 ArchiveFactory ..> ArchiveReader
 ArchiveWriter <|.. BkmArchiveWriter
 ArchiveReader <|.. BkmArchiveReader
+BkmArchiveWriter ..> ArchiveAuth
+BkmArchiveReader ..> ArchiveAuth
 BkmArchiveWriter ..> BkmFormat
 BkmArchiveReader ..> BkmFormat
 ArchiveWriter ..> ArchiveEntry

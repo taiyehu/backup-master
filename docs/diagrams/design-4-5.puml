@@ -33,35 +33,39 @@ hide footbox
 mainframe sd 实时备份
 skinparam sequenceMessageAlign center
 skinparam maxMessageSize 210
-participant "界面 / CLI" as A
-participant ": RealtimeBackupService" as R
+participant "GUI / CLI" as A
+participant ": BackupScheduler" as S
+participant ": RealtimeWatch" as R
 participant ": WindowsDirectoryWatcher" as W
-participant ": TaskCoordinator" as T
 participant ": BackupService" as B
-A -> R : start(config, progress)
-R -> W : start(dir, onChange)
-R -->> A : 会话标识
+participant ": RetentionManager" as P
+A -> S : setEnabled(id, true, revision)
+S --> A : 保存结果
+S -> R : poll(config)
+R -> W : start(dir, callback, filename)
+S -> B : 检查基线，必要时备份
 loop [监测期间]
- W ->> R : onChange(session)
- R -> R : 合并变化，静默后检查停止标志
- R -> B : backup()
- B -> T : tryStartBackup()
- alt [任务槽被占用]
-  B -->> R : BM_ERR_BUSY
-  R -> T : waitUntilAvailable(stopRequested)
-  R -> R : 保留变化，重新检查静默窗口
- else 取得任务槽
-  B -> B : 执行全量备份
-  B -> T : finishBackup()
-  B -->> R : 执行结果
-  R -> R : 记录结果，保留执行期间的新变化
+ W ->> R : 相关变化
+ S -> R : poll(config)
+ S -> R : ready(now)
+ opt [满足静默或最长等待及最小间隔]
+  S -> R : take()
+  S -> B : backup(options, progress, cancel)
+  alt [任务槽被占用]
+   B --> S : BM_ERR_BUSY
+   S -> R : complete(BUSY, ...)
+  else [已提交归档]
+   B --> S : BackupResult
+   S -> S : 记录任务、摘要和归档身份
+   S -> P : prune(dir, id, policy, result)
+   S -> R : complete(OK, ...)
+  else [失败或取消]
+   S -> S : 记录结果，保留已有归档
+  end
  end
 end
-... 收到停止请求 ...
-A -> R : stop(sessionId)
-R -> R : 标记停止，丢弃待处理事件
-R -> T : notifyStop()
+A -> S : setEnabled(id, false, revision)
+S --> A : 保存结果
+S -> R : 释放监测
 R -> W : stop()
-R -> R : 等待活动任务及线程退出，移除会话
-R -->> A : 停止完成
 @enduml

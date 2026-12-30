@@ -18,7 +18,7 @@ TEST_F(FileFixture, VerifyApiReportBoundsAndCancellation) {
     };
     ASSERT_EQ(run(), BM_OK);
     EXPECT_EQ(result.valid, 1);
-    EXPECT_EQ(result.entry_count, 1u);
+    EXPECT_EQ(result.entry_count, 2u);
     EXPECT_EQ(result.compression, BM_NONE);
     EXPECT_EQ(result.encrypted, 0);
     result.struct_size = offsetof(bm_verify_result, entry_count);
@@ -37,7 +37,7 @@ TEST_F(FileFixture, VerifyApiReportBoundsAndCancellation) {
     data[pos] ^= 1;
     put(path, data);
     EXPECT_EQ(run(), BM_ERR_INTEGRITY);
-    EXPECT_STREQ(result.failed_entry, "内容");
+    EXPECT_STREQ(result.failed_entry, "src/内容");
     EXPECT_NE(result.reason[0], 0);
     options.struct_size = sizeof(uint32_t);
     EXPECT_EQ(run(), BM_ERR_INVALID_ARG);

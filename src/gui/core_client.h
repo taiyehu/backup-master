@@ -15,6 +15,14 @@ struct TaskOptions {
 };
 using OptionsPtr = std::shared_ptr<TaskOptions>;
 
+struct CloseState {
+    int enabledTasks{};
+    bool executing{};
+    QString error;
+
+    bool automatic() const { return enabledTasks || !error.isEmpty(); }
+};
+
 class CoreClient final : public QObject {
     Q_OBJECT
 public:
@@ -25,21 +33,17 @@ public:
     void runVerify(QString archivePath, OptionsPtr options);
 #endif
     void cancelCurrent();
-    void runManagement(std::function<int(bm_error&)> work, std::function<void(int, QString)> done);
+    void scheduleExecute(QByteArray id, std::function<void(int, QString)> done);
+    CloseState closeState() const;
+    void cancelScheduled();
     void shutdown();
-    void readHistory(std::function<void(QString)> done);
-    bool draining() const { return historyWorker || stopWorker; }
-    bool managing() const { return worker && !token; }
-    static void onRealtimeProgress(const bm_progress* info, void* context);
-    uint64_t realtimeId{};
+    bool draining() const { return stopWorker || scheduleWorker; }
     bool schedulerRunning{};
     bool busy() const { return worker != nullptr; }
 
 signals:
-    void managementBusy(bool active);
     void backgroundFinished();
     void shutdownFailed(QString reason);
-    void realtimeProgress(QString text);
     void progress(int phase, int percent, QString path);
     void taskFinished(int code, QString message, QString archive);
 
@@ -49,6 +53,7 @@ private:
     static void onProgress(const bm_progress* info, void* context);
     bm_cancel_t token{};
     QThread* worker{};
-    QThread* historyWorker{};
+    QThread* scheduleWorker{};
     QThread* stopWorker{};
+    QByteArray immediateId;
 };

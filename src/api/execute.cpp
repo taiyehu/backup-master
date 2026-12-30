@@ -98,6 +98,9 @@ int32_t __cdecl bm_restore_execute(const bm_restore_options* options, bm_restore
         auto dest = path(options, offsetof(bm_restore_options, dest_dir));
         CancelToken local;
         auto progress = makeProgress(callback, userData);
+        constexpr size_t capacity = 32768 * 3 + 1;
+        bool wantsPath = hasField(result, offsetof(bm_restore_result, actual_path), sizeof(char*));
+        auto block = wantsPath ? allocateResult(capacity) : ResultBlock(nullptr, &bm_free);
         RestoreService service(CoreRuntime::instance().archives);
         try {
             auto password = readField<const char*>(options, offsetof(bm_restore_options, password), nullptr);
@@ -105,6 +108,10 @@ int32_t __cdecl bm_restore_execute(const bm_restore_options* options, bm_restore
             if (mode < 0 || mode > BM_METADATA_STRICT) throw Error(ErrorCode::INVALID_ARG, "元数据模式无效");
             RestoreOptions input{archive, dest, MetadataMode(mode), password ? password : ""};
             auto restored = service.restore(input, progress, cancel ? cancel->token : local);
+            if (wantsPath) {
+                appendUtf8(static_cast<char*>(block.get()), capacity, restored.actualPath);
+                result->actual_path = static_cast<char*>(block.release());
+            }
             exportReport(restored.warnings, result, offsetof(bm_restore_result, warnings));
             writeField(result, offsetof(bm_restore_result, file_count), restored.files);
             writeField(result, offsetof(bm_restore_result, directory_count), restored.directories);

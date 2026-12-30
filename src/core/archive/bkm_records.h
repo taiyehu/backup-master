@@ -6,9 +6,11 @@
 namespace bm::bkm {
 
 // 内存中的字段模型。磁盘布局按偏移逐字段编码，不直接读写结构体。
+inline constexpr size_t headerSize = 212;
+
 struct ArchiveHeader {
     std::array<char, 4> magic{'B', 'K', 'M', 'A'};
-    uint16_t formatVersion = 2;
+    uint16_t formatVersion = 3;
     uint16_t flags{};
     uint8_t compressionAlgo{}, cipherAlgo{};
     uint16_t reserved1{};
@@ -18,7 +20,7 @@ struct ArchiveHeader {
     uint32_t kdfIterations{}, reserved2{};
     std::array<uint8_t, 32> payloadHash{};
     uint32_t headerCrc32{};
-    std::array<uint8_t, 12> reserved3{};
+    std::array<uint8_t, 32> cipherHash{}, passwordTag{}, authTag{};
 };
 
 struct EntryHeader {

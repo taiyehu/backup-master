@@ -46,34 +46,39 @@ void validateEntry(const EntryHeader& h) {
 
 } // namespace
 
+void BkmFormat::validateSubject(const ArchiveEntry& entry, bool first) {
+    bool top = entry.path.find('/') == std::string::npos;
+    require(first == top && (!top || entry.type == EntryType::DIRECTORY ||
+                             entry.type == EntryType::REGULAR), "归档必须只有一个顶层普通文件或目录");
+}
+
 void BkmFormat::validateHeader(const ArchiveHeader& h) {
-    if (h.formatVersion != 1 && h.formatVersion != 2) {
-        throw Error(ErrorCode::UNSUPPORTED, "未知归档版本");
+    if (h.formatVersion != 3) {
+        throw Error(ErrorCode::UNSUPPORTED, "不支持该归档版本，当前程序仅支持 BKM v3");
     }
-    require(!h.reserved1 && !h.reserved2 && h.reserved3 == decltype(h.reserved3){} &&
-            h.flags <= 3 && (h.formatVersion == 2 || !h.cipherAlgo), "归档保留位非零");
+    require(!h.reserved1 && !h.reserved2 && h.flags <= 3, "归档保留位非零");
     if (h.compressionAlgo > 3 || h.cipherAlgo > 1) {
         throw Error(ErrorCode::UNSUPPORTED, "未知归档算法");
     }
     bool compressed = (h.flags & 1) != 0;
     bool encrypted = (h.flags & 2) != 0;
     require(compressed == bool(h.compressionAlgo) && compressed == bool(h.chunkSize) &&
-            (h.formatVersion == 1 || encrypted == bool(h.cipherAlgo)), "归档标志不一致");
+            encrypted == bool(h.cipherAlgo), "归档标志不一致");
     if (encrypted) {
-        require(h.kdfIterations && h.storedSize && h.storedSize % 16 == 0, "加密参数无效");
+        require(h.kdfIterations == 200000 && h.storedSize && h.storedSize % 16 == 0, "加密参数无效");
     } else {
-        require(!h.kdfIterations && h.iv == decltype(h.iv){} && h.salt == decltype(h.salt){},
+        require(h.cipherHash == decltype(h.cipherHash){} && h.passwordTag == decltype(h.passwordTag){} &&
+                h.authTag == decltype(h.authTag){} && !h.kdfIterations && h.iv == decltype(h.iv){} && h.salt == decltype(h.salt){},
                 "未加密归档含加密参数");
     }
     require((h.flags || h.plaintextSize == h.storedSize) &&
-            h.entryCount <= h.plaintextSize / 31 && (h.entryCount || !h.plaintextSize),
+            h.entryCount <= h.plaintextSize / 31 && h.entryCount != 0,
             "归档条目数或长度无效");
 }
 
 std::string BkmFormat::writeHeader(const ArchiveHeader& h) {
-    require(h.formatVersion == 2, "仅写入 v2");
     validateHeader(h);
-    std::string b(128, 0);
+    std::string b(headerSize, 0);
     b.replace(0, 4, "BKMA");
     put(b, 4, h.formatVersion);
     put(b, 6, h.flags);
@@ -87,17 +92,22 @@ std::string BkmFormat::writeHeader(const ArchiveHeader& h) {
     put(b, 56, h.salt);
     put(b, 72, h.kdfIterations);
     put(b, 80, h.payloadHash);
-    put(b, 112, Crc32::compute(b.data(), 112));
+    put(b, 112, h.cipherHash);
+    put(b, 144, h.passwordTag);
+    put(b, 176, h.authTag);
+    put(b, 208, Crc32::compute(b.data(), 208));
     return b;
 }
 
 ArchiveHeader BkmFormat::parseHeader(std::string_view b, uint64_t fileSize) {
-    require(b.size() == 128 && b.substr(0, 4) == "BKMA", "归档头不完整或魔数错误");
+    require(b.size() >= 6, "归档文件不完整");
+    require(b.substr(0, 4) == "BKMA", "该文件不是有效的 BackupMaster 归档");
     ArchiveHeader h;
     h.formatVersion = get<uint16_t>(b, 4);
-    if (h.formatVersion != 1 && h.formatVersion != 2) {
-        throw Error(ErrorCode::UNSUPPORTED, "未知归档版本");
+    if (h.formatVersion != 3) {
+        throw Error(ErrorCode::UNSUPPORTED, "不支持该归档版本，当前程序仅支持 BKM v3");
     }
+    require(b.size() == headerSize, "归档文件不完整");
     h.flags = get<uint16_t>(b, 6);
     h.compressionAlgo = get<uint8_t>(b, 8);
     h.cipherAlgo = get<uint8_t>(b, 9);
@@ -111,10 +121,13 @@ ArchiveHeader BkmFormat::parseHeader(std::string_view b, uint64_t fileSize) {
     h.kdfIterations = get<uint32_t>(b, 72);
     h.reserved2 = get<uint32_t>(b, 76);
     h.payloadHash = get<decltype(h.payloadHash)>(b, 80);
-    h.headerCrc32 = get<uint32_t>(b, 112);
-    h.reserved3 = get<decltype(h.reserved3)>(b, 116);
-    require(h.headerCrc32 == Crc32::compute(b.data(), 112), "归档头 CRC 错误");
-    require(fileSize >= 128 && fileSize - 128 == h.storedSize, "归档截断或含尾随数据");
+    h.cipherHash = get<decltype(h.cipherHash)>(b, 112);
+    h.passwordTag = get<decltype(h.passwordTag)>(b, 144);
+    h.authTag = get<decltype(h.authTag)>(b, 176);
+    h.headerCrc32 = get<uint32_t>(b, 208);
+    require(h.headerCrc32 == Crc32::compute(b.data(), 208), "归档头已损坏");
+    require(fileSize >= headerSize && fileSize - headerSize >= h.storedSize, "归档文件不完整");
+    require(fileSize - headerSize == h.storedSize, "归档文件长度异常，存在尾随数据");
     validateHeader(h);
     return h;
 }

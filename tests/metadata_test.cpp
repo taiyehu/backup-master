@@ -23,6 +23,8 @@ TEST_F(FileFixture, MetadataRoundTrip) {
     BackupService(tasks, factory).backup({src, file}, progress, cancel);
     auto result = RestoreService(factory).restore({file, dest, MetadataMode::REQUIRE_ALL}, progress, cancel);
     EXPECT_TRUE(result.warnings.empty());
+    dest += "/src";
+    EXPECT_EQ(metadata.readMetadata(dest).lastWriteTime, metadata.readMetadata(src).lastWriteTime);
     auto restored = metadata.readMetadata(dest + "/sub/data");
     EXPECT_EQ(restored.creationTime, original.creationTime);
     EXPECT_EQ(restored.lastWriteTime, original.lastWriteTime);

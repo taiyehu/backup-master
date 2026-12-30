@@ -53,13 +53,13 @@ TEST(CoreApi, MapsErrorsWithoutLeakingDetails) {
     const int codes[] = {BM_OK, BM_ERR_INVALID_ARG, BM_ERR_NOT_FOUND, BM_ERR_IO,
                          BM_ERR_FORMAT, BM_ERR_PASSWORD, BM_ERR_INTEGRITY, BM_ERR_CONFLICT,
                          BM_ERR_UNSUPPORTED, BM_ERR_CANCELLED, BM_ERR_BUSY,
-                         BM_ERR_FILTER_EMPTY, BM_ERR_INTERNAL};
-    for (int i = 1; i <= 12; ++i) {
+                         BM_ERR_FILTER_EMPTY, BM_ERR_INTERNAL, BM_ERR_PASSWORD_REQUIRED};
+    for (int i = 1; i <= 13; ++i) {
         EXPECT_EQ(codes[i], i);
         auto rc = invoke(&error, [&] { throw Error(static_cast<ErrorCode>(i), "失败", "文件"); });
         EXPECT_EQ(rc, codes[i]);
         EXPECT_EQ(error.code, rc);
-        EXPECT_STREQ(error.message, i == BM_ERR_PASSWORD ? "密码错误或归档已损坏" : "失败：文件");
+        EXPECT_STREQ(error.message, "失败：文件");
     }
     EXPECT_EQ(invoke(&error, [] { throw std::bad_alloc{}; }), BM_ERR_INTERNAL);
     EXPECT_STREQ(error.message, "内存分配失败");

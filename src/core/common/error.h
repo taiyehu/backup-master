@@ -21,6 +21,7 @@ enum class ErrorCode : std::int32_t {
     BUSY = 10,
     FILTER_EMPTY = 11,
     INTERNAL = 12,
+    PASSWORD_REQUIRED = 13,
 };
 
 class Error final : public std::exception {

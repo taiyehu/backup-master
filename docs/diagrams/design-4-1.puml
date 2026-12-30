@@ -47,16 +47,22 @@ break [任务槽已占用]
  B -->> A : BM_ERR_BUSY
 end
 B -> B : 校验参数与路径
+alt [目录]
 B -> D : scan()
 D -->> B : 先序条目
 B -> F : apply()
 F -->> B : 筛选及依赖补齐结果
+B -> B : 加入根目录并调整路径与硬链接引用
+else 单文件
+B -> B : 直接采集所选文件
+end
 B -> B : 通过工厂初始化临时归档
 loop [每个入选条目]
  B -> W : writeEntry()
 end
 alt [正常收尾并提交]
- B -> W : finish()
+ B -> W : finish(cancel)
+ W -> W : 回填 v3 头与校验信息
  B -> S : commitArchive()
 else 提交前失败或取消
  opt [写入器仍打开]

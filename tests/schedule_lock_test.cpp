@@ -1,6 +1,7 @@
 #include "file_fixture.h"
 #include "core/automation/backup_scheduler.h"
 #include <QProcess>
+#include "core/automation/user_lock.h"
 
 namespace bm::test {
 
@@ -20,6 +21,18 @@ static void runChild(const QString& path) {
     auto first = scheduler.listSchedules();
     ASSERT_EQ(first.configs.size(), 1u);
     auto config = first.configs.front();
+    EXPECT_TRUE(config.running);
+    EXPECT_FALSE(config.local);
+    try {
+        scheduler.execute(config.taskId);
+        FAIL() << "duplicate task acquired lock";
+    } catch (const Error& error) {
+        EXPECT_EQ(error.code(), ErrorCode::BUSY);
+    }
+    EXPECT_THROW(scheduler.removeSchedule(config.taskId, first.revision), Error);
+    std::cout << "checked" << std::endl;
+    std::string release;
+    std::getline(std::cin, release);
     config.intervalSeconds = 1;
     config.enabled = true;
     scheduler.updateSchedule(config, first.revision);
@@ -52,7 +65,15 @@ TEST_F(FileFixture, SchedulerCrossProcessReload) {
     auto environment = QProcessEnvironment::systemEnvironment();
     environment.insert("BM_TEST_SCHEDULE_ROOT", QString::fromStdString(root));
     process.setProcessEnvironment(environment);
-    process.start(QString::fromWCharArray(exe), {"--gtest_filter=FileFixture.SchedulerCrossProcessReload"});
+    {
+        auto name = L"task-" + std::wstring(id.begin(), id.end());
+        UserLock taskLock(name.c_str(), 0);
+        process.start(QString::fromWCharArray(exe), {"--gtest_filter=FileFixture.SchedulerCrossProcessReload"});
+        QByteArray output;
+        while (!output.contains("checked") && process.waitForReadyRead(5000)) output += process.readAllStandardOutput();
+        ASSERT_TRUE(output.contains("checked")) << output.constData();
+    }
+    process.write("continue\n");
     ASSERT_TRUE(process.waitForFinished(10000));
     ASSERT_EQ(process.exitCode(), 0) << process.readAllStandardOutput().constData();
     EXPECT_THROW(scheduler.removeSchedule(id, 1), Error);

@@ -26,7 +26,8 @@ enum bm_error_code {
     BM_ERR_CANCELLED = 9,
     BM_ERR_BUSY = 10,
     BM_ERR_FILTER_EMPTY = 11,
-    BM_ERR_INTERNAL = 12
+    BM_ERR_INTERNAL = 12,
+    BM_ERR_PASSWORD_REQUIRED = 13
 };
 
 typedef struct bm_error {
@@ -74,7 +75,7 @@ typedef struct bm_filter {
 
 typedef struct bm_backup_options {
     uint32_t struct_size;
-    const char* source_root;
+    const char* source_root; /* 一个普通文件或目录，只有目录支持筛选 */
     const char* archive_path;
     int32_t overwrite; /* 缺省 BM_OVERWRITE_UNIQUE */
     const char* password; /* NULL 表示不加密，非空密码由调用方保管并清零 */
@@ -93,7 +94,7 @@ typedef struct bm_backup_result {
 typedef struct bm_restore_options {
     uint32_t struct_size;
     const char* archive_path;
-    const char* dest_dir;
+    const char* dest_dir; /* 还原位置，禁止覆盖同名对象 */
     const char* password;
     int32_t metadata_mode;
 } bm_restore_options;
@@ -115,11 +116,12 @@ typedef struct bm_restore_result {
     uint64_t directory_count;
     uint64_t link_count;
     bm_rollback_report* rollback;
-    bm_rollback_report* warnings; /* 元数据警告，使用 bm_free 整体释放 */
+    bm_rollback_report* warnings; /* 元数据或清理警告 */
+    char* actual_path; /* 成功时的实际路径 */
 } bm_restore_result;
 
 /* 同步调用。options、result 必填，先清零并设置 struct_size。输入与回调上下文保持至返回。
-   回调、取消句柄和错误输出可为空。返回后对 archive_path、rollback 各调用一次 bm_free，
+   回调、取消句柄和错误输出可为空。返回后对 archive_path、actual_path、warnings、rollback 各调用一次 bm_free，
    包括失败时的非空报告。报告内的子项与字符串无需单独释放。 */
 BM_API int32_t __cdecl bm_backup_execute(const bm_backup_options* options, bm_backup_result* result,
     bm_progress_fn callback, void* user_data, bm_cancel_t cancel, bm_error* error);
@@ -157,7 +159,7 @@ typedef struct bm_schedule_config {
     const char* name;
     const char* source_root;
     const char* archive_dir;
-    const char* prefix;
+    const char* prefix; /* 仅实时监测使用，定时任务命名取 name */
     int64_t first_run;
     uint32_t interval_seconds;
     uint32_t max_count;
@@ -170,6 +172,10 @@ typedef struct bm_schedule_config {
     const bm_filter* filters;
     int64_t next_run; /* 只读 */
     const char* last_status; /* 只读 */
+    const char* password; /* 创建/更新时借用，空指针沿用凭据，查询始终为空 */
+    int32_t single_file, running, local, credential_error; /* 只读 */
+    uint64_t processed, total;
+    int32_t last_code; /* -1 无记录 */
 } bm_schedule_config;
 
 typedef struct bm_schedule_list_result {
@@ -177,6 +183,7 @@ typedef struct bm_schedule_list_result {
     uint64_t revision;
     uint64_t count;
     const bm_schedule_config* items;
+    int32_t host_running;
 } bm_schedule_list_result;
 
 typedef struct bm_execution_record {
@@ -185,6 +192,8 @@ typedef struct bm_execution_record {
     const char* task_id;
     const char* message;
     const char* archive;
+    int64_t started;
+    int32_t immediate;
 } bm_execution_record;
 
 typedef struct bm_execution_list {
@@ -195,12 +204,25 @@ typedef struct bm_execution_list {
 
 /* 列表由库整体分配，调用方对返回的顶层指针调用一次 bm_free。
    新建时 id 指向至少 37 字节的缓冲区。增删改成功后写回新版本。 */
+/* 持久实时任务复用任务配置。interval_seconds 表示最小间隔，0 使用 60 秒。
+   两类任务共享版本和 UUID 操作。列表使用 bm_free 整体释放。 */
+BM_API int32_t __cdecl bm_realtime_task_list(bm_schedule_list_result** out, bm_error* error);
+BM_API int32_t __cdecl bm_realtime_task_create(const bm_schedule_config* config, uint64_t expected,
+    char id[37], uint64_t* revision, bm_error* error);
+BM_API int32_t __cdecl bm_realtime_task_update(const bm_schedule_config* config, uint64_t expected,
+    uint64_t* revision, bm_error* error);
+BM_API int32_t __cdecl bm_automation_list(bm_schedule_list_result** out, bm_error* error);
 BM_API int32_t __cdecl bm_schedule_list(bm_schedule_list_result** out, bm_error* error);
 BM_API int32_t __cdecl bm_schedule_create(const bm_schedule_config* config, uint64_t expected,
     char id[37], uint64_t* revision, bm_error* error);
 BM_API int32_t __cdecl bm_schedule_update(const bm_schedule_config* config, uint64_t expected,
     uint64_t* revision, bm_error* error);
 BM_API int32_t __cdecl bm_schedule_remove(const char* id, uint64_t expected, uint64_t* revision, bm_error* error);
+BM_API int32_t __cdecl bm_schedule_set_enabled(const char* id, int32_t enabled, uint64_t expected, bm_error* error);
+/* 同步执行一次，取消与进度查询可在同进程其他线程发起。 */
+BM_API int32_t __cdecl bm_schedule_execute(const char* id, bm_error* error);
+BM_API int32_t __cdecl bm_schedule_cancel(const char* id, bm_error* error);
+BM_API int32_t __cdecl bm_schedule_history(const char* id, uint32_t limit, bm_execution_list** out, bm_error* error);
 BM_API int32_t __cdecl bm_schedule_set_secret(const char* id, const char* password, bm_error* error);
 BM_API int32_t __cdecl bm_scheduler_start(bm_error* error);
 BM_API int32_t __cdecl bm_scheduler_stop(bm_error* error);

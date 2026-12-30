@@ -2,7 +2,7 @@
 #include "user_lock.h"
 #include "core/archive/stream/file_stream.h"
 #include "core/common/path_validator.h"
-#include <openssl/rand.h>
+#include "core/common/uuid.h"
 #include <sstream>
 #include <iomanip>
 #include <set>
@@ -19,18 +19,7 @@ std::string applicationDirectory() {
     return (fs::path(path) / L"BackupMaster").u8string();
 }
 
-std::string newTaskId() {
-    unsigned char bytes[16]{};
-    if (RAND_bytes(bytes, 16) != 1) throw Error(ErrorCode::INTERNAL, "无法生成任务编号");
-    bytes[6] = (bytes[6] & 15) | 64;
-    bytes[8] = (bytes[8] & 63) | 128;
-    std::ostringstream text;
-    for (int i = 0; i < 16; ++i) {
-        if (i == 4 || i == 6 || i == 8 || i == 10) text << '-';
-        text << std::hex << std::setw(2) << std::setfill('0') << int(bytes[i]);
-    }
-    return text.str();
-}
+std::string newTaskId() { return newUuid(); }
 
 namespace {
 bool validId(const std::string& id) {
@@ -41,6 +30,39 @@ bool validId(const std::string& id) {
         } else if (!std::isxdigit(uint8_t(id[i]))) return false;
     }
     return true;
+}
+
+std::wstring normalizeName(std::string& name) {
+    auto first = name.find_first_not_of(" \t");
+    if (first != name.npos) name = name.substr(first, name.find_last_not_of(" \t") - first + 1);
+    try {
+        auto wide = PathValidator::validateRelativePath(name);
+        auto length = std::count_if(wide.begin(), wide.end(), [](wchar_t ch) {
+            return ch < 0xdc00 || ch > 0xdfff;
+        });
+        if (length <= 100 && name.find('/') == name.npos) return wide;
+    } catch (const Error&) {}
+    throw Error(ErrorCode::INVALID_ARG, "任务名称须为 1～100 个字符的合法 Windows 文件名");
+}
+
+// 先预留所有合法名称，避免迁移时占用后续任务的原名。
+void migrateNames(std::vector<ScheduleConfig>& configs) {
+    std::set<std::wstring, WindowsLess> names;
+    for (auto& c : configs) {
+        try {
+            if (names.insert(normalizeName(c.name)).second) continue;
+        } catch (const Error&) {}
+        c.name.clear();
+    }
+    size_t next = 1;
+    for (auto& c : configs) {
+        if (c.name.empty()) {
+            do {
+                c.name = "迁移任务-" + std::to_string(next++);
+            } while (!names.insert(PathValidator::decode(c.name)).second);
+        }
+        c.namePrefix = c.name;
+    }
 }
 
 void checkFields(const ScheduleConfig& c, bool realtime) {
@@ -102,20 +124,43 @@ ScheduleConfig parseConfig(const std::string& line) {
     opt(f.maxSize);
     opt(f.after);
     opt(f.before);
-    require(in.peek() == EOF && serializeConfig(c) == line);
+    if (in.peek() != EOF) {
+        require(bool(in >> c.singleFile >> std::quoted(c.credential)));
+        require(c.credential.empty() || (c.encrypted && validId(c.credential)));
+        if (in.peek() != EOF) require(bool(in >> c.realtime) && c.realtime);
+        require(in.peek() == EOF && serializeConfig(c) == line);
+    } else {
+        require(serializeConfig(c) == line + " 0 \"\"");
+    }
     checkFields(c, false);
     return c;
 }
 } // namespace
 
 void validateConfig(ScheduleConfig& c, bool realtime) {
+    if (!realtime) {
+        normalizeName(c.name);
+        c.namePrefix = c.name;
+    }
     checkFields(c, realtime);
     FileSystemAdapter disk;
     c.sourceRoot = disk.absolutePath(c.sourceRoot);
     c.archiveDir = disk.absolutePath(c.archiveDir);
-    auto source = disk.lockDirectory(c.sourceRoot, FILE_LIST_DIRECTORY);
+    if (!realtime) {
+        auto longest = c.archiveDir + "/" + c.name + "-20000101-000000-18446744073709551615.bkm";
+        if (disk.nativeName(longest).size() + 32 >= 32767)
+            throw Error(ErrorCode::INVALID_ARG, "归档完整路径过长，请缩短目录或任务名称");
+    }
+    auto type = disk.fileInfo(c.sourceRoot).type;
+    c.singleFile = type == EntryType::REGULAR;
+    auto path = fs::u8path(c.sourceRoot);
+    if (path.filename().empty() || (path.root_name().wstring().size() > 2 && path.relative_path() == path.filename()) ||
+        (type != EntryType::DIRECTORY && !c.singleFile) || (c.singleFile && (realtime || !c.filter.empty()))) {
+        throw Error(ErrorCode::INVALID_ARG, "请选择普通文件或非根目录，单文件不能筛选或开启临时目录监测");
+    }
+    auto source = c.singleFile ? disk.openRead(c.sourceRoot) : disk.lockDirectory(c.sourceRoot, FILE_LIST_DIRECTORY);
     auto destination = disk.lockDirectory(c.archiveDir, FILE_ADD_FILE);
-    if (PathValidator::within(disk.finalPath(c.sourceRoot), disk.finalPath(c.archiveDir))) {
+    if (!c.singleFile && PathValidator::within(disk.finalPath(c.sourceRoot), disk.finalPath(c.archiveDir))) {
         throw Error(ErrorCode::INVALID_ARG, "归档目录必须位于源目录外", c.archiveDir);
     }
 }
@@ -142,6 +187,8 @@ std::string serializeConfig(const ScheduleConfig& c) {
     opt(f.maxSize);
     opt(f.after);
     opt(f.before);
+    out << ' ' << c.singleFile << ' ' << std::quoted(c.credential);
+    if (c.realtime) out << " 1";
     auto text = out.str();
     if (text.find_first_of("\r\n") != text.npos || text.find('\0') != text.npos) {
         throw Error(ErrorCode::INVALID_ARG, "任务参数含非法字符");
@@ -175,6 +222,7 @@ ScheduleSnapshot ScheduleStore::read() const {
         result.configs.push_back(std::move(c));
     }
     require(count == result.configs.size() && !text.empty() && text.back() == '\n');
+    migrateNames(result.configs);
     return result;
 }
 
@@ -193,8 +241,12 @@ uint64_t ScheduleStore::save(const std::vector<ScheduleConfig>& configs, uint64_
     std::ostringstream out;
     out << "[schedules]\nrevision=" << expected + 1 << "\ncount=" << configs.size() << '\n';
     std::set<std::string> ids;
+    std::set<std::wstring, WindowsLess> names;
     for (size_t i = 0; i < configs.size(); ++i) {
-        auto& c = configs[i];
+        auto c = configs[i];
+        if (!names.insert(normalizeName(c.name)).second)
+            throw Error(ErrorCode::CONFLICT, "已存在同名任务，请使用其他名称");
+        c.namePrefix = c.name;
         checkFields(c, false);
         require(validId(c.taskId) && ids.insert(c.taskId).second);
         out << "task" << i << '=' << serializeConfig(c) << '\n';

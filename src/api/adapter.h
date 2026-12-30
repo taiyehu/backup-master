@@ -91,9 +91,6 @@ inline int32_t translateException(bm_error* out, std::exception_ptr exception) n
             std::rethrow_exception(exception);
         }
     } catch (const Error& error) {
-        if (error.code() == ErrorCode::PASSWORD) {
-            return setError(out, BM_ERR_PASSWORD, "密码错误或归档已损坏");
-        }
         return setError(out, static_cast<int32_t>(error.code()), error.what(), error.object());
     } catch (const std::bad_alloc&) {
         return setError(out, BM_ERR_INTERNAL, "内存分配失败");

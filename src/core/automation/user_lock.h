@@ -26,7 +26,7 @@ public:
         handle.reset(CreateMutexW(nullptr, FALSE, name.c_str()));
         if (!handle) fileError({}, "创建互斥量", GetLastError());
         auto result = WaitForSingleObject(handle.get(), timeout);
-        if (result == WAIT_TIMEOUT) throw Error(ErrorCode::BUSY, "同一用户的调度器已启动");
+        if (result == WAIT_TIMEOUT) throw Error(ErrorCode::BUSY, "其他进程或任务正在运行");
         if (result != WAIT_OBJECT_0 && result != WAIT_ABANDONED) fileError({}, "等待互斥量", GetLastError());
     }
     ~UserLock() noexcept { ReleaseMutex(handle.get()); }

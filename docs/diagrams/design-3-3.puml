@@ -23,8 +23,8 @@ hide empty members
 skinparam linetype spline
 class RestoreService {
  +restore(options, progress, cancel) : RestoreResult
- -preparePlan(file, password, progress, cancel) : RestorePlan
- -writeEntries(file, password, plan, destDir, progress, cancel)
+ -preparePlan(file, options, progress, cancel) : RestorePlan
+ -writeEntries(file, options, plan, progress, cancel, guard)
 }
 class VerifyService {
  +verify(options, progress, cancel) : VerifyReport
@@ -37,23 +37,24 @@ interface ArchiveReader <<interface>> {
 }
 class RestorePlanner {
  +buildPlan(entries) : RestorePlan
- -validateDependencies(entries)
+ -validateDependencies(plan)
  -detectCycles(entries)
  -orderEntries(entries)
 }
 class PathValidator {
  +validateRelativePath(path)
  +checkDestinationBoundary(root, path)
- +checkPathConflicts(entries)
+ +checkPathConflicts(root)
 }
 class RestoreGuard {
  -created [0..*] {ordered}
  -committed : Boolean
  +trackCreated(path, type : EntryType)
  +rollback() : RollbackReport
- +commit()
+ +publish(stageIndex, target)
 }
 class RestorePlan {
+ +subject : String
  +directories [0..*] {ordered}
  +files [0..*] {ordered}
  +links [0..*]

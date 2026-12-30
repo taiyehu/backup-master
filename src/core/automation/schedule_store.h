@@ -20,11 +20,16 @@ struct ScheduleConfig {
     OverwritePolicy overwrite{};
     FilterCriteria filter;
     RetentionPolicy retention;
+    bool singleFile{}, running{}, local{}, credentialError{};
+    bool realtime{};
+    std::string credential;
+    uint64_t processed{}, total{};
 };
 
 struct ScheduleSnapshot {
     uint64_t revision{};
     std::vector<ScheduleConfig> configs;
+    bool host{};
 };
 
 std::string applicationDirectory();

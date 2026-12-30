@@ -2,6 +2,7 @@
 #include "core/filesystem/special_file_handler.h"
 #include "core/archive/stream/file_stream.h"
 #include <filesystem>
+#include "core/common/uuid.h"
 
 namespace bm {
 namespace fs = std::filesystem;
@@ -28,10 +29,18 @@ public:
         else item.id = disk.fileInfo(item.path).id;
     }
 
-    void commit() noexcept {
+    void publish(size_t stageIndex, const std::string& target) {
+        // 保持解包目录及其祖先的锁。Windows 重命名前必须释放子树目录锁。
+        for (size_t i = stageIndex + 1; i < created.size(); ++i) created[i].lock.reset();
+        auto& subject = created.at(stageIndex + 1);
+        disk.publish(subject.path, *subject.id, target);
         committed = true;
-        created.clear();
+        auto& stage = created[stageIndex];
+        stage.lock.reset();
+        disk.removeCreated(stage.path, *stage.id);
     }
+
+    bool published() const noexcept { return committed; }
 
     RollbackReport rollback() noexcept {
         for (auto it = created.rbegin(); it != created.rend(); ++it) {
@@ -45,7 +54,8 @@ public:
                 record(it->path, "清理失败");
             }
         }
-        commit();
+        committed = true;
+        created.clear();
         return std::move(failures);
     }
 
@@ -68,7 +78,7 @@ private:
 
 void RestoreService::writeEntries(FileHandle& file, const RestoreOptions& options, const RestorePlan& plan,
                                   ProgressReporter& progress, const CancelToken& cancel, RestoreGuard& guard) {
-    auto reader = archives.createReader(file, options.password, options.archivePath);
+    auto reader = archives.createReader(file, options.password, options.archivePath, &cancel);
     std::vector<char> buffer(65536);
     uint64_t done = 0;
     auto applyMetadata = [&](const ArchiveEntry& entry) {
@@ -130,12 +140,14 @@ RestoreResult RestoreService::restore(const RestoreOptions& input, ProgressRepor
     cancel.check();
     RestoreOptions options{disk.absolutePath(input.archivePath), disk.absolutePath(input.destDir),
                            input.metadata, input.password};
-    PathValidator::checkPathConflicts(options.destDir);
     auto file = disk.openRead(options.archivePath);
     auto plan = preparePlan(file, options, progress, cancel);
     cancel.check();
     auto ancestors = lockAncestors(options.destDir, true);
-    PathValidator::checkPathConflicts(options.destDir);
+    auto actual = (fs::u8path(options.destDir) / fs::u8path(plan.subject)).u8string();
+    if (disk.exists(options.destDir)) {
+        PathValidator::checkDestinationBoundary(options.destDir, plan.subject);
+    }
     std::vector<std::string> missing;
     auto parent = fs::u8path(options.destDir);
     while (!disk.exists(parent.u8string())) {
@@ -144,7 +156,8 @@ RestoreResult RestoreService::restore(const RestoreOptions& input, ProgressRepor
         parent = parent.parent_path();
     }
 
-    RestoreGuard guard(plan.entries.size() + missing.size());
+    RestoreGuard guard(plan.entries.size() + missing.size() + 1);
+    const auto location = options.destDir;
     try {
         progress.report(Phase::RESTORE, 0, plan.bytes, {});
         for (auto it = missing.rbegin(); it != missing.rend(); ++it) {
@@ -152,6 +165,10 @@ RestoreResult RestoreService::restore(const RestoreOptions& input, ProgressRepor
             disk.createDirectory(*it);
             guard.trackCreated(std::move(*it), EntryType::DIRECTORY);
         }
+        options.destDir = PathValidator::checkDestinationBoundary(location, ".bkm-restore-" + newUuid());
+        disk.createDirectory(options.destDir);
+        guard.trackCreated(options.destDir, EntryType::DIRECTORY);
+        PathValidator::checkPathConflicts(options.destDir);
         for (auto index : plan.directories) {
             cancel.check();
             auto path = PathValidator::checkDestinationBoundary(options.destDir, plan.entries[index].path);
@@ -159,11 +176,18 @@ RestoreResult RestoreService::restore(const RestoreOptions& input, ProgressRepor
             guard.trackCreated(std::move(path), EntryType::DIRECTORY);
         }
         writeEntries(file, options, plan, progress, cancel, guard);
-        guard.commit();
-        return {plan.files.size(), plan.directories.size(), plan.links.size(), std::move(warnings)};
+        PathValidator::checkDestinationBoundary(location, plan.subject);
+        cancel.check();
+        try {
+            guard.publish(missing.size(), actual);
+        } catch (const Error& e) {
+            if (!guard.published()) throw;
+            warnings.push_back({options.destDir, std::string("临时目录清理失败：") + e.what()});
+        }
+        return {plan.files.size(), plan.directories.size(), plan.links.size(), std::move(warnings), std::move(actual)};
     } catch (...) {
         try { progress.reportPhase(Phase::CLEANUP); } catch (...) {}
-        residual = guard.rollback();
+        if (!guard.published()) residual = guard.rollback();
         throw;
     }
 }

@@ -10,10 +10,13 @@ namespace bm {
 class WindowsDirectoryWatcher {
 public:
     ~WindowsDirectoryWatcher() { stop(); }
-    void start(const std::string& directory, std::function<void(DWORD)> callback);
+    void start(const std::string& directory, std::function<void(DWORD)> callback,
+               const std::wstring& filename = {});
     void stop() noexcept;
 private:
     void issue();
+    bool matches(DWORD bytes) const noexcept;
+    std::wstring filter;
     void watchLoop() noexcept;
     FileHandle directory, event, stopping;
     OVERLAPPED operation{};

@@ -1,5 +1,7 @@
 #include "file_fixture.h"
 #include <backup/core.h>
+#include "core/codec/crypto/checksum.h"
+#include <cstring>
 
 namespace bm::test {
 
@@ -32,6 +34,7 @@ protected:
     void TearDown() override {
         bm_cancel_destroy(token);
         bm_free(saved.archive_path);
+        bm_free(restored.actual_path);
         bm_free(restored.rollback);
         bm_free(restored.warnings);
         FileFixture::TearDown();
@@ -48,15 +51,38 @@ TEST_F(Workflow, RoundTripAndBusy) {
         EXPECT_EQ(bm_backup_execute(&self->backup, &other, nullptr, nullptr, nullptr, nullptr), BM_ERR_BUSY);
     };
     ASSERT_EQ(bm_backup_execute(&backup, &saved, callback, this, token, &error), BM_OK) << error.message;
-    EXPECT_EQ(saved.entry_count, 3u);
+    EXPECT_EQ(saved.entry_count, 4u);
     EXPECT_EQ(saved.data_bytes, 140003u);
     ASSERT_STREQ(saved.archive_path, fs.absolutePath(archive).c_str());
     ASSERT_EQ(bm_restore_execute(&restore, &restored, nullptr, nullptr, token, &error), BM_OK) << error.message;
     EXPECT_EQ(restored.file_count, 2u);
-    EXPECT_EQ(restored.directory_count, 1u);
-    EXPECT_EQ(fs.enumerate(dest), fs.enumerate(src));
-    for (auto file : {"/a", "/b"}) EXPECT_EQ(get(src + file), get(dest + file));
+    ASSERT_STREQ(restored.actual_path, fs.absolutePath(dest + "/源").c_str());
+    EXPECT_EQ(restored.directory_count, 2u);
+    EXPECT_EQ(fs.enumerate(dest + "/源"), fs.enumerate(src));
+    for (auto file : {"/a", "/b"}) EXPECT_EQ(get(src + file), get(dest + "/源" + file));
     EXPECT_EQ(bm_restore_execute(&restore, &restored, nullptr, nullptr, token, &error), BM_ERR_CONFLICT);
+}
+
+TEST_F(Workflow, EmptyFileAndOldRestoreResult) {
+    auto input = src + "/empty";
+    put(input, "");
+    backup.source_root = input.c_str();
+    bm_filter filter{"name", "*"};
+    backup.filters = &filter;
+    backup.filter_count = 1;
+    EXPECT_EQ(bm_backup_execute(&backup, &saved, nullptr, nullptr, token, &error), BM_ERR_INVALID_ARG);
+    EXPECT_FALSE(fs.exists(archive));
+    backup.filter_count = 0;
+    backup.filters = nullptr;
+    ASSERT_EQ(bm_backup_execute(&backup, &saved, nullptr, nullptr, token, &error), BM_OK);
+    EXPECT_EQ(saved.entry_count, 1u);
+    EXPECT_EQ(saved.data_bytes, 0u);
+    restored.struct_size = offsetof(bm_restore_result, actual_path);
+    ASSERT_EQ(bm_restore_execute(&restore, &restored, nullptr, nullptr, token, &error), BM_OK);
+    EXPECT_EQ(restored.actual_path, nullptr);
+    EXPECT_EQ(restored.directory_count, 0u);
+    EXPECT_EQ(restored.file_count, 1u);
+    EXPECT_EQ(fs.fileInfo(dest + "/empty").size, 0u);
 }
 
 TEST_F(Workflow, StructSizesAndPreflight) {
@@ -89,16 +115,74 @@ TEST_F(Workflow, CancelAndResidualReport) {
     auto callback = [](const bm_progress* info, void* data) {
         auto& s = *static_cast<State*>(data);
         if (info->phase == 3 && info->processed_bytes == 140003 && !s.busy) {
-            s.busy = s.self->fs.openRead(s.self->dest + "/a");
+            s.busy = s.self->fs.openRead(s.self->dest + "/" + s.self->fs.enumerate(s.self->dest).at(0) + "/源/a");
             bm_cancel_request(s.self->token);
         }
     };
     ASSERT_EQ(bm_restore_execute(&restore, &restored, callback, &state, token, &error), BM_ERR_CANCELLED);
     ASSERT_NE(restored.rollback, nullptr);
-    ASSERT_EQ(restored.rollback->count, 1u);
-    EXPECT_EQ(fs.absolutePath(restored.rollback->items[0].path), fs.absolutePath(dest + "/a"));
+    ASSERT_EQ(restored.rollback->count, 3u);
+    auto staged = dest + "/" + fs.enumerate(dest).at(0) + "/源";
+    EXPECT_EQ(fs.absolutePath(restored.rollback->items[0].path), fs.absolutePath(staged + "/a"));
     EXPECT_NE(*restored.rollback->items[0].reason, 0);
-    EXPECT_EQ(fs.enumerate(dest), std::vector<std::string>{"a"});
+    EXPECT_EQ(fs.enumerate(staged), std::vector<std::string>{"a"});
+}
+
+TEST_F(Workflow, EncryptedDiagnosticsBeforeRestore) {
+    backup.password = "特别!口令#42";
+    ASSERT_EQ(bm_backup_execute(&backup, &saved, nullptr, nullptr, token, &error), BM_OK);
+    auto bytes = get(archive);
+    ASSERT_GT(bytes.size(), 212u);
+    auto check = [&](const char* password, int expected, const char* message) {
+        restore.password = password;
+        EXPECT_EQ(bm_restore_execute(&restore, &restored, nullptr, nullptr, token, &error), expected);
+        EXPECT_NE(std::strstr(error.message, message), nullptr) << error.message;
+        EXPECT_EQ(std::strstr(error.message, backup.password), nullptr);
+        EXPECT_EQ(std::strstr(error.message, "wrong-secret"), nullptr);
+        EXPECT_FALSE(fs.exists(dest));
+#ifndef BM_DISABLE_VERIFY
+        bm_verify_options request{sizeof(request), archive.c_str(), password};
+        bm_verify_result report{sizeof(report)};
+        EXPECT_EQ(bm_verify_execute(&request, &report, nullptr, nullptr, token, &error), expected);
+        EXPECT_NE(std::strstr(report.reason, message), nullptr);
+        EXPECT_EQ(report.valid, 0);
+#endif
+    };
+    check(nullptr, BM_ERR_PASSWORD_REQUIRED, "请输入密码");
+    check("wrong-secret", BM_ERR_PASSWORD, "密码错误");
+    put(archive, bytes.substr(0, bytes.size() - 1));
+    check(backup.password, BM_ERR_FORMAT, "不完整");
+    put(archive, bytes + "!");
+    check(backup.password, BM_ERR_FORMAT, "尾随");
+    auto damaged = bytes;
+    damaged[212] ^= 1;
+    put(archive, damaged);
+    check(backup.password, BM_ERR_INTEGRITY, "密文校验失败");
+    check("wrong-secret", BM_ERR_INTEGRITY, "密文校验失败");
+    damaged = bytes;
+    damaged[176] ^= 1;
+    put(archive, damaged);
+    check(backup.password, BM_ERR_FORMAT, "归档头已损坏");
+    auto crc = Crc32::compute(damaged.data(), 208);
+    std::memcpy(damaged.data() + 208, &crc, 4);
+    put(archive, damaged);
+    check(backup.password, BM_ERR_INTEGRITY, "认证失败");
+    put(archive, bytes);
+    restore.password = backup.password;
+    ASSERT_EQ(bm_restore_execute(&restore, &restored, nullptr, nullptr, token, &error), BM_OK);
+    EXPECT_EQ(get(dest + "/源/b"), get(src + "/b"));
+}
+
+TEST_F(Workflow, UnsupportedArchiveVersions) {
+    for (int version : {1, 2, 99}) {
+        std::string bytes(128, 0);
+        bytes.replace(0, 4, "BKMA");
+        bytes[4] = char(version);
+        put(archive, bytes);
+        EXPECT_EQ(bm_restore_execute(&restore, &restored, nullptr, nullptr, token, &error), BM_ERR_UNSUPPORTED);
+        EXPECT_NE(std::strstr(error.message, "仅支持 BKM v3"), nullptr);
+        EXPECT_FALSE(fs.exists(dest));
+    }
 }
 
 TEST_F(Workflow, ExtendedOptionsAndPassword) {
@@ -108,7 +192,7 @@ TEST_F(Workflow, ExtendedOptionsAndPassword) {
     backup.compression = BM_HUFFMAN;
     backup.password = "一次性测试";
     ASSERT_EQ(bm_backup_execute(&backup, &saved, nullptr, nullptr, token, &error), BM_OK) << error.message;
-    EXPECT_EQ(saved.entry_count, 1u);
+    EXPECT_EQ(saved.entry_count, 2u);
     EXPECT_LT(fs.fileInfo(archive).size, 140000u);
     restore.password = "错误";
     EXPECT_EQ(bm_restore_execute(&restore, &restored, nullptr, nullptr, token, &error), BM_ERR_PASSWORD);
@@ -116,8 +200,8 @@ TEST_F(Workflow, ExtendedOptionsAndPassword) {
     restore.metadata_mode = BM_METADATA_NONE;
     restore.password = backup.password;
     ASSERT_EQ(bm_restore_execute(&restore, &restored, nullptr, nullptr, token, &error), BM_OK) << error.message;
-    EXPECT_EQ(get(src + "/b"), get(dest + "/b"));
-    EXPECT_FALSE(fs.exists(dest + "/a"));
+    EXPECT_EQ(get(src + "/b"), get(dest + "/源/b"));
+    EXPECT_FALSE(fs.exists(dest + "/源/a"));
 }
 
 TEST_F(Workflow, InterruptedReplacementAndRecovery) {
@@ -151,8 +235,8 @@ TEST_F(Workflow, InterruptedReplacementAndRecovery) {
     EXPECT_EQ(get(archive), bytes);
 #endif
     ASSERT_EQ(bm_restore_execute(&restore, &restored, nullptr, nullptr, nullptr, &error), BM_OK);
-    EXPECT_EQ(fs.enumerate(src), fs.enumerate(dest));
-    for (auto file : {"/a", "/b"}) EXPECT_EQ(get(src + file), get(dest + file));
+    EXPECT_EQ(fs.enumerate(src), fs.enumerate(dest + "/源"));
+    for (auto file : {"/a", "/b"}) EXPECT_EQ(get(src + file), get(dest + "/源" + file));
 }
 
 } // namespace bm::test

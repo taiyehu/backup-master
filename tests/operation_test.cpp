@@ -12,6 +12,32 @@ protected:
     ProgressReporter progress;
 };
 
+TEST_F(Operation, StorageReceivesSelectedEntriesWithoutArchivePath) {
+    struct Storage final : IBackupStorage {
+        FileHandle prepare(BackupOptions&, const FileInfo&) const override { return {}; }
+        BackupResult save(const BackupOptions&, const std::vector<ScannedEntry>& entries,
+                          ProgressReporter&, const CancelToken&) const override {
+            EXPECT_EQ(entries.size(), 2u);
+            EXPECT_EQ(entries.at(1).entry.path, "input/a");
+            throw Error(ErrorCode::IO, "模拟存储失败");
+        }
+    };
+    auto src = root + "/input";
+    fs.createDirectory(src);
+    put(src + "/a", "a");
+    put(src + "/b", "b");
+    BackupOptions options{src, {}};
+    options.filter.excludedPaths.push_back("b");
+    BackupService service(tasks, std::make_shared<Storage>());
+    try {
+        service.backup(options, progress, cancel);
+        FAIL();
+    } catch (const Error& error) {
+        EXPECT_STREQ(error.what(), "模拟存储失败");
+    }
+    EXPECT_NO_THROW({ detail::BackupSlot available(tasks); });
+}
+
 TEST_F(Operation, DestinationConflictsAndBoundaries) {
     fs.createDirectory(root + "/empty");
     PathValidator::checkPathConflicts(root + "/empty");
@@ -72,23 +98,106 @@ TEST_F(Operation, BackupPolicyAndCleanup) {
     EXPECT_FALSE(fs.exists(options.archivePath));
 }
 
+TEST_F(Operation, SingleFileAndSourceProtection) {
+    BackupService service(tasks, factory);
+    auto input = root + "/文档.bin";
+    put(input, std::string("a\0b", 3));
+    auto busy = fs.createWrite(root + "/unrelated");
+    auto alias = root + "/alias";
+    std::filesystem::create_hard_link(std::filesystem::u8path(input), std::filesystem::u8path(alias));
+    for (auto target : {input, alias}) {
+        EXPECT_THROW(service.backup({input, target, OverwritePolicy::REPLACE}, progress, cancel), Error);
+        EXPECT_EQ(get(target), std::string("a\0b", 3));
+    }
+    BackupOptions options{input, root + "/file.bkm"};
+    options.filter.names = {"*"};
+    EXPECT_THROW(service.backup(options, progress, cancel), Error);
+    options.filter = {};
+    auto saved = service.backup(options, progress, cancel);
+    EXPECT_EQ(saved.entryCount, 1u);
+    auto dest = root + "/dest";
+    fs.createDirectory(dest);
+    put(dest + "/existing", "keep");
+    auto before = fs.fileInfo(dest + "/existing").id;
+    auto result = RestoreService(factory).restore({saved.archivePath, dest}, progress, cancel);
+    EXPECT_EQ(result.actualPath, fs.absolutePath(dest + "/文档.bin"));
+    EXPECT_EQ(get(result.actualPath), get(input));
+    EXPECT_EQ(get(dest + "/existing"), "keep");
+    EXPECT_EQ(fs.fileInfo(dest + "/existing").id, before);
+    EXPECT_EQ(fs.enumerate(dest).size(), 2u);
+}
+
+TEST_F(Operation, EmptySubjectAndConcurrentConflict) {
+    BackupService service(tasks, factory);
+    auto source = root + "/empty", dest = root + "/out";
+    fs.createDirectory(source);
+    BackupOptions options{source, root + "/test.bkm"};
+    options.filter.names = {"missing"};
+    try {
+        service.backup(options, progress, cancel);
+        FAIL();
+    } catch (const Error& e) { EXPECT_EQ(e.code(), ErrorCode::FILTER_EMPTY); }
+    EXPECT_FALSE(fs.exists(options.archivePath));
+    options.filter = {};
+    auto saved = service.backup(options, progress, cancel);
+    EXPECT_EQ(saved.entryCount, 1u);
+    RestoreService restore(factory);
+    fs.createDirectory(dest);
+    bool injected = false;
+    ProgressReporter race([&](Phase phase, auto, auto, auto) {
+        if (phase == Phase::RESTORE && !injected) {
+            put(dest + "/EMPTY", "keep");
+            injected = true;
+        }
+    });
+    EXPECT_THROW(restore.restore({saved.archivePath, dest}, race, cancel), Error);
+    EXPECT_TRUE(injected);
+    EXPECT_EQ(get(dest + "/EMPTY"), "keep");
+    EXPECT_EQ(fs.enumerate(dest).size(), 1u);
+    fs.remove(dest + "/EMPTY");
+    restore.restore({saved.archivePath, dest}, progress, cancel);
+    EXPECT_TRUE(fs.enumerate(dest + "/empty").empty());
+    EXPECT_THROW(restore.restore({saved.archivePath, dest}, progress, cancel), Error);
+}
+
+TEST_F(Operation, RejectEmptyMultipleAndLinkRoots) {
+    auto writer = factory.createWriter(fs.createWrite(root + "/empty"));
+    EXPECT_THROW(writer->finish(cancel), Error);
+    writer = factory.createWriter(fs.createWrite(root + "/multiple"));
+    ArchiveEntry e;
+    e.type = EntryType::DIRECTORY;
+    e.path = "a";
+    writer->writeEntry(e, nullptr, cancel);
+    e.path = "b";
+    EXPECT_THROW(writer->writeEntry(e, nullptr, cancel), Error);
+    writer = factory.createWriter(fs.createWrite(root + "/link"));
+    e.type = EntryType::SYMLINK;
+    e.linkTarget = "a";
+    e.dataLen = 1;
+    EXPECT_THROW(writer->writeEntry(e, nullptr, cancel), Error);
+}
+
 TEST_F(Operation, PlanDependencies) {
     RestorePlanner planner(fs.absolutePath(root));
-    ArchiveEntry a, b;
-    a.path = "a";
-    b.path = "b";
+    ArchiveEntry dir, a, b;
+    dir.type = EntryType::DIRECTORY;
+    dir.path = "d";
+    EXPECT_THROW(planner.buildPlan({}), Error);
+    a.path = "d/a";
+    b.path = "d/b";
     b.type = EntryType::HARDLINK;
-    b.linkTarget = "a";
-    EXPECT_EQ(planner.buildPlan({a, b}).links.size(), 1u);
-    EXPECT_THROW(planner.buildPlan({b}), Error);
+    b.linkTarget = "d/a";
+    EXPECT_EQ(planner.buildPlan({dir, a, b}).links.size(), 1u);
+    EXPECT_THROW(planner.buildPlan({dir, b}), Error);
     a.type = EntryType::DIRECTORY;
-    EXPECT_THROW(planner.buildPlan({a, b}), Error);
+    EXPECT_THROW(planner.buildPlan({dir, a, b}), Error);
     a.type = b.type = EntryType::SYMLINK;
     a.linkTarget = "b";
-    EXPECT_THROW(planner.buildPlan({a, b}), Error);
-    EXPECT_THROW(planner.buildPlan({a}), Error);
+    b.linkTarget = "a";
+    EXPECT_THROW(planner.buildPlan({dir, a, b}), Error);
+    EXPECT_THROW(planner.buildPlan({dir, a}), Error);
     a.linkTarget = "../outside";
-    EXPECT_EQ(planner.buildPlan({a, b}).links.size(), 2u);
+    EXPECT_EQ(planner.buildPlan({dir, a, b}).links.size(), 2u);
 }
 
 TEST_F(Operation, TwoPassRestoreAndReadOnlyPreflight) {
@@ -102,7 +211,8 @@ TEST_F(Operation, TwoPassRestoreAndReadOnlyPreflight) {
     RestoreService service(factory);
     auto result = service.restore({archive, dest}, progress, cancel);
     EXPECT_EQ(result.files, 2u);
-    EXPECT_EQ(result.directories, 1u);
+    EXPECT_EQ(result.directories, 2u);
+    dest += "/src";
     EXPECT_EQ(fs.enumerate(dest), fs.enumerate(src));
     EXPECT_TRUE(fs.enumerate(dest + "/空目录").empty());
     EXPECT_EQ(get(dest + "/data"), bytes);
@@ -123,9 +233,11 @@ TEST_F(Operation, RollbackKeepsRootAndOriginalError) {
     BackupService(tasks, factory).backup({src, archive}, progress, cancel);
     RestoreService service(factory);
     FileHandle busy;
+    std::string stage;
     ProgressReporter stop([&](Phase phase, auto done, auto, auto) {
         if (phase == Phase::RESTORE && done == 6 && !busy) {
-            busy = fs.openRead(dest + "/a");
+            stage = dest + "/" + fs.enumerate(dest).at(0);
+            busy = fs.openRead(stage + "/src/a");
             cancel.request();
         }
     });
@@ -135,12 +247,14 @@ TEST_F(Operation, RollbackKeepsRootAndOriginalError) {
     } catch (const Error& e) {
         EXPECT_EQ(e.code(), ErrorCode::CANCELLED);
     }
-    ASSERT_EQ(service.rollbackReport().size(), 1u);
-    EXPECT_EQ(fs.absolutePath(service.rollbackReport()[0].path), fs.absolutePath(dest + "/a"));
+    ASSERT_EQ(service.rollbackReport().size(), 3u);
+    EXPECT_EQ(fs.absolutePath(service.rollbackReport()[0].path), fs.absolutePath(stage + "/src/a"));
     EXPECT_FALSE(service.rollbackReport()[0].reason.empty());
-    EXPECT_FALSE(fs.exists(dest + "/b"));
+    EXPECT_FALSE(fs.exists(stage + "/src/b"));
     busy.reset();
-    fs.remove(dest + "/a");
+    fs.remove(stage + "/src/a");
+    fs.remove(stage + "/src");
+    fs.remove(stage);
     for (auto target : {dest, root + "/new/nested"}) {
         CancelToken active;
         ProgressReporter fail([&](Phase phase, auto done, auto, auto) {
@@ -160,19 +274,21 @@ TEST_F(Operation, RollbackPreservesReplacement) {
     put(src + "/a", "one");
     put(src + "/b", "two");
     BackupService(tasks, factory).backup({src, archive}, progress, cancel);
+    std::string stage;
     ProgressReporter replace([&](Phase phase, auto done, auto, auto) {
         if (phase == Phase::RESTORE && done == 6 && !cancel.isCancelled()) {
-            std::filesystem::rename(std::filesystem::u8path(dest + "/a"),
+            stage = dest + "/" + fs.enumerate(dest).at(0);
+            std::filesystem::rename(std::filesystem::u8path(stage + "/src/a"),
                                     std::filesystem::u8path(root + "/moved"));
-            put(dest + "/a", "external");
+            put(stage + "/src/a", "external");
             cancel.request();
         }
     });
     RestoreService service(factory);
     EXPECT_THROW(service.restore({archive, dest}, replace, cancel), Error);
-    EXPECT_EQ(get(dest + "/a"), "external");
-    EXPECT_FALSE(fs.exists(dest + "/b"));
-    EXPECT_EQ(service.rollbackReport().size(), 1u);
+    EXPECT_EQ(get(stage + "/src/a"), "external");
+    EXPECT_FALSE(fs.exists(stage + "/src/b"));
+    EXPECT_EQ(service.rollbackReport().size(), 3u);
 }
 
 TEST_F(Operation, LockedArchiveAcrossBothPasses) {
@@ -199,7 +315,7 @@ TEST_F(Operation, LockedArchiveAcrossBothPasses) {
     RestoreService(factory).restore({archive, dest}, probe, cancel);
     EXPECT_TRUE(verified);
     EXPECT_TRUE(writing);
-    EXPECT_EQ(get(dest + "/a"), "abc");
+    EXPECT_EQ(get(dest + "/src/a"), "abc");
     fs.remove(archive);
 }
 
@@ -213,10 +329,11 @@ TEST_F(Operation, LinkRoundTripAndCleanupPartialBackup) {
     auto dest = root + "/restored";
     auto result = RestoreService(factory).restore({archive, dest}, progress, cancel);
     EXPECT_EQ(result.links, 1u);
-    auto info = fs.fileInfo(dest + "/alias");
+    auto info = fs.fileInfo(dest + "/src/alias");
     EXPECT_TRUE(info.junction);
     EXPECT_EQ(info.linkTarget, fs.absolutePath(root + "/outside"));
-    fs.remove(dest + "/alias");
+    fs.remove(dest + "/src/alias");
+    fs.remove(dest + "/src");
     fs.remove(dest);
     fs.remove(archive);
     fs.remove(src + "/alias");
@@ -242,6 +359,7 @@ TEST_F(Operation, HardAndSymbolicLinksPreserveIdentityAndTarget) {
     BackupService(tasks, factory).backup({src, archive}, progress, cancel);
     auto result = RestoreService(factory).restore({archive, dest}, progress, cancel);
     EXPECT_EQ(result.links, 2u);
+    dest += "/src";
     EXPECT_EQ(fs.fileInfo(dest + "/a").id, fs.fileInfo(dest + "/b").id);
     EXPECT_EQ(fs.fileInfo(dest + "/c").linkTarget, "a");
     put(dest + "/a", "updated");
@@ -250,11 +368,35 @@ TEST_F(Operation, HardAndSymbolicLinksPreserveIdentityAndTarget) {
     EXPECT_EQ(get(src + "/a"), "original");
 }
 
+TEST_F(Operation, FilterAndRelativeExternalLinkUseOriginalTree) {
+    auto source = root + "/folder", dest = root + "/out";
+    fs.createDirectory(source);
+    fs.createDirectory(source + "/sub");
+    put(source + "/sub/payload", "abc");
+    put(source + "/ignored", "skip");
+    ASSERT_TRUE(CreateSymbolicLinkW(std::filesystem::u8path(source + "/link").c_str(),
+                                   L"..\\peer", SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE));
+    BackupOptions options{source, root + "/archive"};
+    options.filter.paths = {"sub/payload", "link"};
+    auto saved = BackupService(tasks, factory).backup(options, progress, cancel);
+    EXPECT_EQ(saved.entryCount, 4u);
+    fs.createDirectory(dest);
+    put(dest + "/peer", "existing");
+    auto result = RestoreService(factory).restore({saved.archivePath, dest}, progress, cancel);
+    EXPECT_EQ(get(result.actualPath + "/sub/payload"), "abc");
+    EXPECT_FALSE(fs.exists(result.actualPath + "/ignored"));
+    EXPECT_EQ(fs.fileInfo(result.actualPath + "/link").linkTarget, "..\\peer");
+    EXPECT_EQ(get(result.actualPath + "/link"), "existing");
+}
+
 TEST_F(Operation, UnsupportedTypeRejectedBeforeRestore) {
     auto path = root + "/unsupported.bkm";
     auto writer = factory.createWriter(fs.createWrite(path));
     ArchiveEntry e;
-    e.path = "pipe";
+    e.path = "d";
+    e.type = EntryType::DIRECTORY;
+    writer->writeEntry(e, nullptr, cancel);
+    e.path = "d/pipe";
     e.type = EntryType::PIPE;
     writer->writeEntry(e, nullptr, cancel);
     writer->finish(cancel);

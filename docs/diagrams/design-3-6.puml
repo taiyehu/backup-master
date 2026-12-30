@@ -32,20 +32,32 @@ class BackupScheduler {
  +updateSchedule(config, expectedRevision)
  +removeSchedule(id, expectedRevision)
  +listSchedules()
- +setSessionSecret(id, password)
+ +setEnabled(id, enabled, expected)
+ +execute(id)
+ +cancel(id)
  -schedulerLoop()
+ -pollRealtime()
  -triggerTask(config)
  -calculateNextRun(config, now)
 }
+class CredentialStore {
+ +protect(id, password)
+ +read(config)
+ +erase(config)
+}
+BackupScheduler *-- CredentialStore
 class ScheduleStore {
  +load()
  +save(configs, expectedRevision)
 }
 class ScheduleConfig {
+ +singleFile : bool
+ +realtime : bool
+ +credential : string
  +taskId : UUID
  +sourceRoot : String
  +archiveDir : String
- +namePrefix : String
+ +name : String
  +enabled : Boolean
  +nextRunTime
 }

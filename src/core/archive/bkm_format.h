@@ -6,6 +6,7 @@
 namespace bm::bkm {
 
 struct BkmFormat {
+    static void validateSubject(const ArchiveEntry& entry, bool first);
     static std::string writeHeader(const ArchiveHeader& header);
     static ArchiveHeader parseHeader(std::string_view bytes, uint64_t fileSize);
     static void validateHeader(const ArchiveHeader& header);

@@ -10,14 +10,16 @@ void WindowsDirectoryWatcher::issue() {
     ResetEvent(event.get());
     DWORD filters = FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME |
                     FILE_NOTIFY_CHANGE_ATTRIBUTES | FILE_NOTIFY_CHANGE_SIZE | FILE_NOTIFY_CHANGE_LAST_WRITE;
-    if (!ReadDirectoryChangesW(directory.get(), buffer.data(), DWORD(buffer.size()), TRUE,
+    if (!ReadDirectoryChangesW(directory.get(), buffer.data(), DWORD(buffer.size()), filter.empty(),
                                filters, nullptr, &operation, nullptr)) {
         fileError({}, "监测目录变化", GetLastError());
     }
 }
 
-void WindowsDirectoryWatcher::start(const std::string& path, std::function<void(DWORD)> callback) {
+void WindowsDirectoryWatcher::start(const std::string& path, std::function<void(DWORD)> callback,
+                                    const std::wstring& filename) {
     if (thread.joinable() || !callback) throw Error(ErrorCode::INVALID_ARG, "监测状态无效");
+    filter = filename;
     auto guard = FileSystemAdapter{}.lockDirectory(path, FILE_LIST_DIRECTORY);
     auto name = FileSystemAdapter::nativeName(path);
     HANDLE raw = CreateFileW(name.c_str(), FILE_LIST_DIRECTORY,
@@ -49,6 +51,24 @@ void WindowsDirectoryWatcher::start(const std::string& path, std::function<void(
     }
 }
 
+bool WindowsDirectoryWatcher::matches(DWORD bytes) const noexcept {
+    // 缓冲区溢出或通知异常时保守触发。重命名的旧名和新名均参与比较。
+    if (filter.empty() || !bytes || bytes > buffer.size()) return true;
+    constexpr size_t header = offsetof(FILE_NOTIFY_INFORMATION, FileName);
+    size_t pos = 0;
+    while (bytes - pos >= header) {
+        auto item = reinterpret_cast<const FILE_NOTIFY_INFORMATION*>(buffer.data() + pos);
+        if (item->FileNameLength > bytes - pos - header || item->FileNameLength % sizeof(wchar_t)) return true;
+        if (CompareStringOrdinal(item->FileName, int(item->FileNameLength / sizeof(wchar_t)),
+                                 filter.data(), int(filter.size()), TRUE) == CSTR_EQUAL) return true;
+        auto next = item->NextEntryOffset;
+        if (!next) return false;
+        if (next < header || next % sizeof(DWORD) || next > bytes - pos) return true;
+        pos += next;
+    }
+    return true;
+}
+
 void WindowsDirectoryWatcher::watchLoop() noexcept {
     HANDLE waits[]{stopping.get(), event.get()};
     DWORD transferred{};
@@ -57,6 +77,7 @@ void WindowsDirectoryWatcher::watchLoop() noexcept {
     };
     while (WaitForMultipleObjects(2, waits, FALSE, INFINITE) == WAIT_OBJECT_0 + 1) {
         DWORD code = GetOverlappedResult(directory.get(), &operation, &transferred, FALSE) ? 0 : GetLastError();
+        bool relevant = code || matches(transferred);
         // 先重新挂起监测，再通知工作线程，避免回调期间遗漏下一批事件。
         for (;;) {
             try {
@@ -67,7 +88,7 @@ void WindowsDirectoryWatcher::watchLoop() noexcept {
                 if (WaitForSingleObject(stopping.get(), 500) != WAIT_TIMEOUT) return;
             }
         }
-        report(code);
+        if (relevant) report(code);
     }
     CancelIoEx(directory.get(), &operation);
     GetOverlappedResult(directory.get(), &operation, &transferred, TRUE);

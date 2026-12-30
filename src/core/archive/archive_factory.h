@@ -18,7 +18,7 @@ public:
     std::unique_ptr<ArchiveWriter> createWriter(FileHandle file, const ArchiveOptions& options = {},
                                                 std::string path = {}) const;
     std::unique_ptr<ArchiveReader> createReader(FileHandle& file, std::string_view password = {},
-                                                std::string path = {}) const;
+                                                std::string path = {}, const CancelToken* cancel = nullptr) const;
 };
 
 } // namespace bm

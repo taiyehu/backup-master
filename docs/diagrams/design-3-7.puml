@@ -61,4 +61,17 @@ RealtimeBackupService --> TaskCoordinator
 RealtimeBackupService --> ExecutionLog
 BackupService --> TaskCoordinator
 ExecutionLog --> "0..*" ExecutionRecord
+class BackupScheduler
+class ChangeWindow {
+ +mark(now)
+ +ready(now)
+}
+RealtimeWatch *-- ChangeWindow
+class RealtimeWatch {
+ +poll(config)
+ +ready(now)
+ +complete(code)
+}
+BackupScheduler *-- "0..*" RealtimeWatch
+RealtimeWatch *-- WindowsDirectoryWatcher
 @enduml

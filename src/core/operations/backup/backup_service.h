@@ -11,24 +11,52 @@ struct BackupOptions {
     OverwritePolicy overwrite = OverwritePolicy::UNIQUE;
     FilterCriteria filter{};
     ArchiveOptions archive{};
+    // 自动任务可在扫描后比较基线，返回 false 时不创建临时归档。
+    std::function<bool(const std::vector<ScannedEntry>&)> shouldStore;
 };
 
-struct BackupResult {
+struct ArchiveReference {
     std::string archivePath;
-    uint64_t entryCount{}, dataBytes{};
     FileId identity{};
+};
+
+struct BackupResult : ArchiveReference {
+    uint64_t entryCount{}, dataBytes{};
+};
+
+class IBackupStorage {
+public:
+    virtual ~IBackupStorage() = default;
+    virtual FileHandle prepare(BackupOptions&, const FileInfo&) const = 0;
+    virtual BackupResult save(const BackupOptions&, const std::vector<ScannedEntry>&,
+                              ProgressReporter&, const CancelToken&) const = 0;
+};
+
+class ArchiveStorage final : public IBackupStorage {
+public:
+    explicit ArchiveStorage(const ArchiveFactory& factory) : archives(factory) {}
+    FileHandle prepare(BackupOptions&, const FileInfo&) const override;
+    BackupResult save(const BackupOptions&, const std::vector<ScannedEntry>&,
+                      ProgressReporter&, const CancelToken&) const override;
+private:
+    const ArchiveFactory& archives;
+    FileSystemAdapter disk;
 };
 
 class BackupService {
 public:
     BackupService(TaskCoordinator& tasks, const ArchiveFactory& factory)
-        : coordinator(tasks), archives(factory) {}
+        : BackupService(tasks, std::make_shared<ArchiveStorage>(factory)) {}
+    BackupService(TaskCoordinator& tasks, std::shared_ptr<const IBackupStorage> target)
+        : coordinator(tasks), storage(std::move(target)) {
+        if (!storage) throw Error(ErrorCode::INVALID_ARG, "缺少备份存储");
+    }
     BackupResult backup(const BackupOptions& options, ProgressReporter& progress,
                         const CancelToken& cancel) const;
 
 private:
     TaskCoordinator& coordinator;
-    const ArchiveFactory& archives;
+    std::shared_ptr<const IBackupStorage> storage;
     FileSystemAdapter disk;
     DirectoryScanner scanner;
 };

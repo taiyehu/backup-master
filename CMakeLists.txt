@@ -23,6 +23,7 @@ set(core_sources
     src/core/automation/backup_scheduler.cpp
     src/core/automation/execution_log.cpp
     src/core/automation/schedule_store.cpp
+    src/core/automation/credential_store.cpp
     src/core/operations/backup/filter_engine.cpp
     src/core/filesystem/special_file_handler.cpp
     src/core/filesystem/metadata_service.cpp
@@ -57,7 +58,7 @@ else()
 endif()
 target_compile_definitions(backup_core PRIVATE BM_BUILD_DLL BM_VERSION="${PROJECT_VERSION}")
 target_include_directories(backup_core PUBLIC include PRIVATE src)
-target_link_libraries(backup_core PRIVATE OpenSSL::Crypto kernel32 advapi32)
+target_link_libraries(backup_core PRIVATE OpenSSL::Crypto crypt32 kernel32 advapi32)
 
 add_executable(backup_master src/cli/main.cpp src/cli/automation.cpp)
 set_target_properties(backup_master PROPERTIES OUTPUT_NAME backup-master)
@@ -114,7 +115,7 @@ add_executable(backup_core_tests
 )
 target_include_directories(backup_core_tests PRIVATE src)
 add_dependencies(backup_core_tests backup_master backup_master_gui)
-target_link_libraries(backup_core_tests PRIVATE backup_core GTest::gtest_main OpenSSL::Crypto Qt6::Widgets)
+target_link_libraries(backup_core_tests PRIVATE backup_core GTest::gtest_main OpenSSL::Crypto crypt32 Qt6::Widgets)
 include(GoogleTest)
 gtest_discover_tests(backup_core_tests DISCOVERY_MODE PRE_TEST PROPERTIES TIMEOUT 30
     TEST_LIST backup_test_cases)
@@ -124,4 +125,4 @@ set_tests_properties(cli_help PROPERTIES PASS_REGULAR_EXPRESSION "backup-master"
 add_test(NAME cli_missing_args COMMAND backup_master backup)
 set_tests_properties(cli_missing_args PROPERTIES WILL_FAIL TRUE)
 add_test(NAME gui_smoke COMMAND backup_master_gui --smoke-test)
-set_tests_properties(gui_smoke PROPERTIES TIMEOUT 15)
+set_tests_properties(gui_smoke PROPERTIES TIMEOUT 15 RESOURCE_LOCK backup_master_scheduler)

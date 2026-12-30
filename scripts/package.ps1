@@ -39,7 +39,7 @@ Invoke-PackageCheck backup-master 'version'
 Invoke-PackageCheck backup-master 'backup --source input --archive data.bkm --compress rle'
 Invoke-PackageCheck backup-master 'verify --archive data.bkm'
 Invoke-PackageCheck backup-master 'restore --archive data.bkm --dest restored'
-if ((Get-FileHash "$inputDir/data.bin").Hash -ne (Get-FileHash "$root/restored/data.bin").Hash) {
+if ((Get-FileHash "$inputDir/data.bin").Hash -ne (Get-FileHash "$root/restored/input/data.bin").Hash) {
     throw 'Restored data differs'
 }
 Compress-Archive -LiteralPath $app.FullName -DestinationPath "$root/BackupMaster.zip"
