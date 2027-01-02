@@ -1,0 +1,44 @@
+@startgantt
+language zh
+printscale weekly zoom 0.90
+project starts 2026-08-10
+print between 2026-08-10 and 2026-11-29
+<style>
+ganttDiagram {
+  FontName Microsoft YaHei
+  FontSize 14
+  FontColor #173650
+  task {
+    FontName Microsoft YaHei
+    FontSize 1
+    Padding 5 0 5 0
+    Margin 4 1 4 1
+    FontColor transparent
+    BackGroundColor #277799
+    LineColor #277799
+  }
+  milestone {
+    FontName Microsoft YaHei
+    FontSize 11
+    Margin 5
+    FontColor transparent
+    BackGroundColor #C27827
+    LineColor #C27827
+  }
+  timeline {
+    FontName Microsoft YaHei
+    FontSize 10
+    BackgroundColor #E6EFF5
+    LineColor #C6D5DF
+    FontColor #25475C
+  }
+}
+</style>
+' 任务名已列在左侧，条形旁不重复显示。橙色菱形表示发布或合并。
+hide footbox
+show column task
+[备份与还原原型　taiyehu] starts 2026-08-15 and ends 2026-08-18
+[链接、元数据与筛选　taiyehu] starts 2026-10-12 and ends 2026-10-19
+[压缩、加密与界面　taiyehu] starts 2026-11-05 and ends 2026-11-29
+[发布 v0.6.0] happens 2026-11-29
+@endgantt

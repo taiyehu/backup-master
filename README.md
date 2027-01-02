@@ -164,6 +164,14 @@ Set-Location .\build\v142\windows-msvc-release\Release
 
 ## 自动化测试
 
+已有解压的发布包时，可从仓库根目录运行[备份自检](scripts/smoke-backup.ps1)。将 `-ProgramDir` 改为包含 `backup-master.exe` 的目录。自检需要启用独立验证功能的版本。
+
+```powershell
+.\scripts\smoke-backup.ps1 -ProgramDir ..\BackupMaster
+```
+
+脚本在独立临时目录中生成二进制文件和空目录，执行 LZ77 备份、验证与还原，检查文件的 SHA-256 和空目录是否保留。自检跳过元数据恢复，结束后清理测试目录。看到 `[OK]` 表示检查通过。
+
 回到仓库根目录，运行[完整检查](scripts/check.ps1)：
 
 ```powershell
