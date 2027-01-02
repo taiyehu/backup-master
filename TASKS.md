@@ -560,6 +560,12 @@ WIN-23～24 最终复验通过。cmake --build 分别构建 v142 Debug、Release
 
 GUI-F01 已完成。scripts/preflight.ps1 通过，VS 2019 v142 运行 cmake --build 和 ctest --output-on-failure -j 3，Debug、Release 各 107/107。TC56 覆盖开关和取消、单文件禁用、实时任务回填、时间边界、帮助和小窗口布局。build-diagrams.ps1 design-3-9 导出成功，35 个文档相对链接有效。界面采用自动化控件验证，未人工检查各显示缩放比例。
 
+## GUI-F02 动态筛选规则
+
+依赖 GUI-F01，对应 FR-BK-05、FR-UI-01 和设计 2.3.1。三入口复用动态路径和名称列表，文件类型移到名称下方。验收增删、切换包含与排除、空行、回填、重置、取消、帮助与滚动定位，保持筛选语义及任务格式不变。
+
+GUI-F02 已完成。scripts/preflight.ps1 通过，VS 2019 v142 使用 cmake --build 和 ctest --output-on-failure -j 3，Debug、Release 各 107/107。TC56 检查列表回填、添加聚焦、切换规则、删除与空行、取消、帮助和布局顺序。build-diagrams.ps1 design-3-9 重新导出成功，35 个文档相对链接有效。未人工操作原生文件选择器或检查不同缩放比例。
+
 ## M12 增量快照引擎（方案 C，仅规划）
 
 依赖 M11 验收及独立设计确认，本轮不实施。

@@ -80,11 +80,113 @@ inline QLineEdit* passwordBox(const char* id, const QString& hint) {
     return field;
 }
 
+class RuleList final : public QWidget {
+    QVBoxLayout* rows = new QVBoxLayout;
+    QLineEdit* source;
+    bool paths;
+
+    void browse(QLineEdit* edit, bool folder) {
+        const QString label = folder ? "选择文件夹" : "选择文件";
+        if (!source || !QFileInfo(source->text()).isDir()) {
+            QMessageBox::warning(this, "筛选路径", "请先选择备份源目录。");
+            return;
+        }
+        auto root = source->text();
+        auto path = folder ? QFileDialog::getExistingDirectory(this, label, root,
+            QFileDialog::ShowDirsOnly | QFileDialog::DontResolveSymlinks) :
+            QFileDialog::getOpenFileName(this, label, root, {}, nullptr, QFileDialog::DontResolveSymlinks);
+        if (path.isEmpty()) return;
+        auto relative = QDir(root).relativeFilePath(path);
+        if (QDir::isAbsolutePath(relative) || relative == "." || relative == ".." || relative.startsWith("../"))
+            QMessageBox::warning(this, "筛选路径", "请选择源目录内部的条目。");
+        else edit->setText(QDir::toNativeSeparators(relative));
+    }
+
+    QLineEdit* append(const QString& value, bool excluded) {
+        auto item = new QWidget;
+        auto row = new QHBoxLayout(item);
+        row->setContentsMargins(0, 0, 0, 0);
+        auto edit = new QLineEdit(value);
+        edit->setObjectName(paths ? "pathRule" : "nameRule");
+        edit->setPlaceholderText(paths ? "输入相对路径，或从右侧选择" : "例如 *.txt 或 报告?.pdf");
+        if (paths) {
+            auto mode = new QComboBox;
+            mode->setObjectName("pathMode");
+            mode->addItems({"包含", "排除"});
+            mode->setCurrentIndex(excluded ? 1 : 0);
+            row->addWidget(mode);
+        }
+        row->addWidget(edit, 1);
+        if (paths) {
+            for (bool folder : {false, true}) {
+                auto pick = new QPushButton(folder ? "目录…" : "文件…");
+                row->addWidget(pick);
+                connect(pick, &QPushButton::clicked, item, [this, edit, folder] { browse(edit, folder); });
+            }
+        }
+        auto remove = new QPushButton("−");
+        remove->setObjectName(paths ? "removePath" : "removeName");
+        remove->setToolTip("删除规则");
+        remove->setAccessibleName("删除规则");
+        remove->setStyleSheet("padding: 5px 10px;");
+        row->addWidget(remove);
+        rows->addWidget(item);
+        connect(remove, &QPushButton::clicked, item, [this, item, edit] {
+            if (rows->count() == 1) {
+                edit->clear();
+                if (paths) item->findChild<QComboBox*>()->setCurrentIndex(0);
+                edit->setFocus();
+                return;
+            }
+            rows->removeWidget(item);
+            item->hide();
+            item->deleteLater();
+        });
+        return edit;
+    }
+
+public:
+    RuleList(bool pathRules, QLineEdit* root, QScrollArea* scroll) : source(root), paths(pathRules) {
+        auto layout = new QVBoxLayout(this);
+        layout->setContentsMargins(0, 0, 0, 0);
+        layout->addLayout(rows);
+        auto add = new QPushButton(paths ? "＋ 添加路径规则" : "＋ 添加名称规则");
+        add->setObjectName(paths ? "addPath" : "addName");
+        layout->addWidget(add, 0, Qt::AlignLeft);
+        connect(add, &QPushButton::clicked, this, [this, scroll] {
+            auto edit = append({}, false);
+            edit->setFocus();
+            QTimer::singleShot(0, edit, [scroll, edit] { scroll->ensureWidgetVisible(edit); });
+        });
+        append({}, false);
+    }
+
+    void load(const decltype(TaskOptions::filters)& values) {
+        while (rows->count()) delete rows->itemAt(0)->widget();
+        for (const auto& field : values) {
+            if (paths ? (field.first == "include-path" || field.first == "exclude-path") : field.first == "name")
+                append(QString::fromUtf8(field.second), field.first == "exclude-path");
+        }
+        if (!rows->count()) append({}, false);
+    }
+
+    void collect(TaskOptions& settings) const {
+        for (int i = 0; i < rows->count(); ++i) {
+            auto item = rows->itemAt(i)->widget();
+            auto value = item->findChild<QLineEdit*>()->text();
+            if (value.trimmed().isEmpty()) continue;
+            auto key = !paths ? "name" : item->findChild<QComboBox*>()->currentIndex() ? "exclude-path" : "include-path";
+            settings.filters.emplace_back(key, value.toUtf8());
+        }
+    }
+};
+
 class FilterDialog : public QDialog {
     using Values = std::vector<std::pair<QByteArray, QByteArray>>;
     QComboBox* ownerMode = new QComboBox;
     QLineEdit* owner = new QLineEdit;
-    QPlainTextEdit* patterns = new QPlainTextEdit;
+    RuleList* paths;
+    RuleList* patterns;
     QLabel* unsupported = new QLabel;
     Values legacy;
     QList<QCheckBox*> types;
@@ -123,39 +225,28 @@ public:
             form->addRow(row);
         };
         section("路径筛选");
-        form->addRow(new QLabel("路径相对源目录，每行一个。排除优先，未设置的条件不限。"));
-        auto paths = [&](QString key, QString label) {
-            auto row = new QHBoxLayout;
-            auto list = new QPlainTextEdit;
-            list->setObjectName(key);
-            list->setFixedHeight(76);
-            list->setPlaceholderText("输入相对路径，或从右侧选择");
-            row->addWidget(list);
-            auto buttons = new QVBoxLayout;
-            row->addLayout(buttons);
-            for (bool folder : {false, true}) {
-                auto add = new QPushButton(folder ? "文件夹…" : "文件…");
-                buttons->addWidget(add);
-                connect(add, &QPushButton::clicked, this, [=] {
-                    if (!source || !QFileInfo(source->text()).isDir()) {
-                        QMessageBox::warning(this, "筛选路径", "请先选择备份源目录。");
-                        return;
-                    }
-                    auto root = source->text();
-                    auto path = folder ? QFileDialog::getExistingDirectory(this, label, root,
-                        QFileDialog::ShowDirsOnly | QFileDialog::DontResolveSymlinks) :
-                        QFileDialog::getOpenFileName(this, label, root, {}, nullptr, QFileDialog::DontResolveSymlinks);
-                    if (path.isEmpty()) return;
-                    auto relative = QDir(root).relativeFilePath(path);
-                    if (QDir::isAbsolutePath(relative) || relative == "." || relative == ".." || relative.startsWith("../"))
-                        QMessageBox::warning(this, "筛选路径", "请选择源目录内部的条目。");
-                    else list->appendPlainText(QDir::toNativeSeparators(relative));
-                });
-            }
-            form->addRow(label, row);
-        };
-        paths("include-path", "包含路径");
-        paths("exclude-path", "排除路径");
+        paths = new RuleList(true, source, scroll);
+        form->addRow(paths);
+        form->addRow(new QLabel("路径相对源目录。排除优先，空白规则不生效。"));
+        auto help = new QPushButton("?");
+        help->setToolTip("查看名称匹配规则");
+        help->setAccessibleName("查看名称匹配规则");
+        help->setStyleSheet("padding: 3px 9px; border-radius: 12px;");
+        help->setObjectName("patternHelp");
+        connect(help, &QPushButton::clicked, this, [this] {
+            QMessageBox::information(this, "名称通配符",
+                "只匹配文件或目录的名称，忽略大小写，不匹配完整路径。\n\n"
+                "*.txt　匹配所有 .txt 文件，包括笔记.TXT。\n"
+                "报告?.pdf　匹配报告1.pdf，不匹配报告12.pdf。\n"
+                "项目*版本?.zip　星号可以匹配空串，例如项目版本A.zip。\n\n"
+                "其他字符按字面匹配，不支持正则表达式或 [a-z] 字符集合。");
+        });
+        section("名称筛选", help);
+        patterns = new RuleList(false, source, scroll);
+        form->addRow(patterns);
+        auto hint = new QLabel("匹配任一条规则即可，忽略大小写。\n* 匹配零个或多个字符，? 匹配一个字符。");
+        hint->setWordWrap(true);
+        form->addRow(hint);
         section("文件类型");
         auto checks = new QHBoxLayout;
         const QMap<QByteArray, QString> labels{{"file","普通文件"},{"dir","目录"},{"symlink","符号链接"},
@@ -169,24 +260,6 @@ public:
         form->addRow(checks);
         unsupported->hide();
         form->addRow(unsupported);
-        auto help = new QPushButton("通配符帮助");
-        help->setObjectName("patternHelp");
-        connect(help, &QPushButton::clicked, this, [this] {
-            QMessageBox::information(this, "名称通配符",
-                "只匹配文件或目录的名称，忽略大小写，不匹配完整路径。\n\n"
-                "*.txt　匹配所有 .txt 文件，包括笔记.TXT。\n"
-                "报告?.pdf　匹配报告1.pdf，不匹配报告12.pdf。\n"
-                "项目*版本?.zip　星号可以匹配空串，例如项目版本A.zip。\n\n"
-                "其他字符按字面匹配，不支持正则表达式或 [a-z] 字符集合。");
-        });
-        section("名称筛选", help);
-        patterns->setObjectName("name");
-        patterns->setFixedHeight(68);
-        patterns->setPlaceholderText("例如 *.txt 或 报告?.pdf");
-        form->addRow(patterns);
-        auto hint = new QLabel("每行一条，匹配任一条即可，忽略大小写。\n* 匹配零个或多个字符，? 匹配一个字符。");
-        hint->setWordWrap(true);
-        form->addRow(hint);
         for (bool time : {true, false}) {
             section(time ? "修改时间（本地时间）" : "文件大小");
             for (bool lower : {true, false}) {
@@ -257,7 +330,8 @@ public:
     }
 
     void load(const Values& values) {
-        for (auto list : findChildren<QPlainTextEdit*>()) list->clear();
+        paths->load(values);
+        patterns->load(values);
         for (auto box : findChildren<QCheckBox*>()) box->setChecked(false);
         for (auto& b : bounds) if (b.size) {
             b.size->clear();
@@ -266,7 +340,6 @@ public:
             b.date->setDate(QDate::currentDate());
             b.time->setTime(b.enabled->objectName() == "after" ? QTime(0, 0) : QTime(23, 59, 59));
         }
-        patterns->clear();
         owner->clear();
         ownerMode->setCurrentIndex(0);
         legacy.clear();
@@ -278,8 +351,6 @@ public:
                 auto box = findChild<QCheckBox*>(value);
                 if (types.contains(box)) box->setChecked(true);
                 else legacy.push_back(field);
-            } else if (auto list = findChild<QPlainTextEdit*>(key)) {
-                list->appendPlainText(value);
             } else if (key == "owner") {
                 users << value;
             } else for (auto& b : bounds) if (b.enabled->objectName() == key) {
@@ -308,9 +379,8 @@ public:
     bool collect(TaskOptions& settings) const {
         auto& values = settings.filters;
         values.insert(values.end(), legacy.begin(), legacy.end());
-        for (auto list : findChildren<QPlainTextEdit*>())
-            for (const auto& item : list->toPlainText().split('\n', Qt::SkipEmptyParts))
-                values.emplace_back(list->objectName().toUtf8(), item.toUtf8());
+        paths->collect(settings);
+        patterns->collect(settings);
         for (auto box : types) if (box->isChecked()) values.emplace_back("type", box->objectName().toUtf8());
         quint64 minSize = 0;
         for (const auto& b : bounds) if (b.enabled->isChecked()) {

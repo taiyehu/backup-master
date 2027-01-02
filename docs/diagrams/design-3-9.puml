@@ -54,6 +54,12 @@ class FilterDialog {
 BackupPage *-- FilterRow
 ScheduleEditDialog *-- FilterRow
 FilterRow ..> FilterDialog
+class RuleList {
+ +load(values)
+ +collect(settings)
+ -append(value, excluded)
+}
+FilterDialog *-- "2" RuleList
 class RestorePage {
  -archivePath
  -destDir

@@ -65,6 +65,8 @@ TEST_F(FileFixture, GuiRoundTripProgressAndCancel) {
         EXPECT_TRUE(dialog.collect(same));
         auto help = dialog.findChild<QPushButton*>("patternHelp");
         ASSERT_NE(help, nullptr);
+        EXPECT_EQ(help->text(), "?");
+        EXPECT_EQ(help->toolTip(), "查看名称匹配规则");
         QTimer::singleShot(0, &dialog, [&] {
             auto box = dialog.findChild<QMessageBox*>();
             ASSERT_NE(box, nullptr);
@@ -81,6 +83,41 @@ TEST_F(FileFixture, GuiRoundTripProgressAndCancel) {
         dialog.show();
         app.processEvents();
         EXPECT_GT(scroll->widget()->height(), scroll->viewport()->height());
+        auto addPath = dialog.findChild<QPushButton*>("addPath");
+        auto addName = dialog.findChild<QPushButton*>("addName");
+        auto pathRows = [&] { return dialog.findChildren<QLineEdit*>("pathRule"); };
+        auto nameRows = [&] { return dialog.findChildren<QLineEdit*>("nameRule"); };
+        EXPECT_LT(addPath->mapTo(&dialog, QPoint()).y(), addName->mapTo(&dialog, QPoint()).y());
+        EXPECT_LT(addName->mapTo(&dialog, QPoint()).y(), dialog.findChild<QCheckBox*>("file")->mapTo(&dialog, QPoint()).y());
+        dialog.load({{"include-path","docs"}, {"exclude-path","cache"}, {"name","*.txt"}, {"name","*.pdf"}});
+        ASSERT_EQ(pathRows().size(), 2);
+        ASSERT_EQ(nameRows().size(), 2);
+        EXPECT_EQ(dialog.findChildren<QComboBox*>("pathMode").last()->currentIndex(), 1);
+        dialog.findChildren<QComboBox*>("pathMode").first()->setCurrentIndex(1);
+        addPath->click();
+        addName->click();
+        app.processEvents();
+        EXPECT_EQ(dialog.focusWidget(), nameRows().last());
+        ASSERT_EQ(pathRows().size(), 3);
+        ASSERT_EQ(nameRows().size(), 3);
+        nameRows().last()->setText("   ");
+        dialog.findChildren<QPushButton*>("removeName").first()->click();
+        TaskOptions rules;
+        ASSERT_TRUE(dialog.collect(rules));
+        ASSERT_EQ(rules.filters.size(), 3u);
+        EXPECT_EQ(rules.filters[0].first, "exclude-path");
+        EXPECT_EQ(rules.filters[0].second, "docs");
+        EXPECT_EQ(rules.filters[2].second, "*.pdf");
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        dialog.load({{"exclude-path","tmp"}, {"name","*.txt"}});
+        dialog.findChild<QPushButton*>("removePath")->click();
+        dialog.findChild<QPushButton*>("removeName")->click();
+        EXPECT_EQ(dialog.findChild<QComboBox*>("pathMode")->currentIndex(), 0);
+        ASSERT_EQ(pathRows().size(), 1);
+        ASSERT_EQ(nameRows().size(), 1);
+        TaskOptions cleared;
+        EXPECT_TRUE(dialog.collect(cleared));
+        EXPECT_TRUE(cleared.filters.empty());
         dialog.hide();
         dialog.load({{"type","junction"}, {"include-path","a;b"}, {"after","2026-01-01T10:00:00"},
                      {"owner","@current"}, {"min-size","2"}});
@@ -237,9 +274,9 @@ TEST_F(FileFixture, GuiRoundTripProgressAndCancel) {
         QTimer::singleShot(0, &window, [&, apply] {
             auto dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
             ASSERT_NE(dialog, nullptr);
-            auto names = dialog->findChild<QPlainTextEdit*>("name");
-            if (!apply) EXPECT_EQ(names->toPlainText(), "data");
-            names->setPlainText(apply ? "data" : "discard");
+            auto names = dialog->findChild<QLineEdit*>("nameRule");
+            if (!apply) EXPECT_EQ(names->text(), "data");
+            names->setText(apply ? "data" : "discard");
             auto buttons = dialog->findChild<QDialogButtonBox*>();
             for (auto action : buttons->buttons()) {
                 if (buttons->buttonRole(action) == (apply ? QDialogButtonBox::AcceptRole : QDialogButtonBox::RejectRole)) {
