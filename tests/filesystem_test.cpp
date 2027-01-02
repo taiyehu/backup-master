@@ -1,6 +1,53 @@
 #include "file_fixture.h"
+#include "core/task/progress.h"
+#include <thread>
 
 namespace bm::test {
+
+TEST_F(FileFixture, PublishRetriesUntilChildIsReleased) {
+    const auto stage = root + "/stage", target = root + "/result";
+    fs.createDirectory(stage);
+    put(stage + "/file", "payload");
+    const auto id = fs.fileInfo(stage).id;
+    auto held = fs.openRead(stage + "/file");
+    std::thread release([&] { Sleep(120); held.reset(); });
+    EXPECT_NO_THROW(fs.publish(stage, id, target, CancelToken{}));
+    release.join();
+    EXPECT_EQ(get(target + "/file"), "payload");
+    EXPECT_FALSE(fs.exists(stage));
+}
+
+TEST_F(FileFixture, PublishCanCancelWhileChildIsOpen) {
+    const auto stage = root + "/stage", target = root + "/result";
+    fs.createDirectory(stage);
+    put(stage + "/file", "payload");
+    const auto id = fs.fileInfo(stage).id;
+    auto held = fs.openRead(stage + "/file");
+    CancelToken cancel;
+    std::thread stop([&] { Sleep(80); cancel.request(); });
+    try {
+        fs.publish(stage, id, target, cancel);
+        ADD_FAILURE() << "Unexpected publish";
+    } catch (const Error& e) {
+        EXPECT_EQ(e.code(), ErrorCode::CANCELLED);
+    }
+    stop.join();
+    EXPECT_FALSE(fs.exists(target));
+    EXPECT_TRUE(fs.exists(stage));
+}
+
+TEST_F(FileFixture, PublishPreservesNewTargetDuringRetry) {
+    const auto stage = root + "/stage", target = root + "/result";
+    fs.createDirectory(stage);
+    put(stage + "/file", "payload");
+    const auto id = fs.fileInfo(stage).id;
+    auto held = fs.openRead(stage + "/file");
+    std::thread competing([&] { Sleep(80); put(target, "keep"); held.reset(); });
+    EXPECT_THROW(fs.publish(stage, id, target, CancelToken{}), Error);
+    competing.join();
+    EXPECT_EQ(get(target), "keep");
+    EXPECT_EQ(get(stage + "/file"), "payload");
+}
 
 TEST_F(FileFixture, UnicodeStableIdentityAndSharing) {
     const auto path = root + "/文件😀.txt";

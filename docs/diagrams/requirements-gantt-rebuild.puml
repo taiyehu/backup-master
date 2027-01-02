@@ -44,10 +44,6 @@ show column task
 [PR #2 合并] happens 2026-12-29
 [还原、认证与自动任务　Kohn24] starts 2026-12-29 and ends 2026-12-30
 [PR #3 合并] happens 2026-12-30
-[备份还原自检与项目记录　ETL1224] as [Check] starts 2027-01-02 and lasts 1 day
+[发布包检查与还原修复验证　ETL1224] as [Check] starts 2027-01-02 and lasts 1 day
 [Check] is colored in #4255A3
-[发布包文件检查　ETL1224] as [Files] starts 2027-01-02 and lasts 1 day
-[Files] is colored in #4255A3
-[还原异常复测与记录　ETL1224] as [Retest] starts 2027-01-02 and lasts 1 day
-[Retest] is colored in #4255A3
 @endgantt

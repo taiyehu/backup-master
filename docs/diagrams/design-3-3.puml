@@ -51,7 +51,7 @@ class RestoreGuard {
  -committed : Boolean
  +trackCreated(path, type : EntryType)
  +rollback() : RollbackReport
- +publish(stageIndex, target)
+ +publish(stageIndex, target, cancel)
 }
 class RestorePlan {
  +subject : String

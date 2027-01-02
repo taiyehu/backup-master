@@ -1,5 +1,6 @@
 #include "file_system_adapter.h"
 #include "core/common/error.h"
+#include "core/task/progress.h"
 #include <winioctl.h>
 #include <algorithm>
 #include <array>
@@ -316,7 +317,8 @@ void FileSystemAdapter::remove(const Path& path) const {
     }
 }
 
-void FileSystemAdapter::publish(const Path& path, FileId expected, const Path& target) const {
+void FileSystemAdapter::publish(const Path& path, FileId expected, const Path& target,
+                                const CancelToken& cancel) const {
     auto handle = openAttributes(path, DELETE | FILE_READ_ATTRIBUTES);
     if (identity(handle.get(), path) != expected) {
         throw Error(ErrorCode::CONFLICT, "解包对象已被替换", path);
@@ -328,8 +330,22 @@ void FileSystemAdapter::publish(const Path& path, FileId expected, const Path& t
     info->ReplaceIfExists = FALSE;
     info->FileNameLength = bytes;
     memcpy(info->FileName, name.data(), bytes);
-    if (!SetFileInformationByHandle(handle.get(), FileRenameInfo, info, DWORD(buffer.size()))) {
-        fileError(target, "提交还原对象", GetLastError());
+    // 子项被短暂打开时，Windows 可能拒绝目录改名。始终复用已核验的句柄且禁止覆盖。
+    constexpr std::array<DWORD, 5> delays{50, 100, 200, 300, 500};
+    for (size_t attempt = 0; ; ++attempt) {
+        cancel.check();
+        if (SetFileInformationByHandle(handle.get(), FileRenameInfo, info, DWORD(buffer.size()))) return;
+        const DWORD code = GetLastError();
+        if (attempt == delays.size() || (code != ERROR_ACCESS_DENIED &&
+            code != ERROR_SHARING_VIOLATION && code != ERROR_LOCK_VIOLATION)) {
+            fileError(target, "提交还原对象", code);
+        }
+        for (DWORD remaining = delays[attempt]; remaining > 0; ) {
+            cancel.check();
+            const DWORD slice = std::min<DWORD>(remaining, 25);
+            Sleep(slice);
+            remaining -= slice;
+        }
     }
 }
 

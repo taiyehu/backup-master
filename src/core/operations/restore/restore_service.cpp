@@ -29,11 +29,11 @@ public:
         else item.id = disk.fileInfo(item.path).id;
     }
 
-    void publish(size_t stageIndex, const std::string& target) {
+    void publish(size_t stageIndex, const std::string& target, const CancelToken& cancel) {
         // 保持解包目录及其祖先的锁。Windows 重命名前必须释放子树目录锁。
         for (size_t i = stageIndex + 1; i < created.size(); ++i) created[i].lock.reset();
         auto& subject = created.at(stageIndex + 1);
-        disk.publish(subject.path, *subject.id, target);
+        disk.publish(subject.path, *subject.id, target, cancel);
         committed = true;
         auto& stage = created[stageIndex];
         stage.lock.reset();
@@ -179,7 +179,7 @@ RestoreResult RestoreService::restore(const RestoreOptions& input, ProgressRepor
         PathValidator::checkDestinationBoundary(location, plan.subject);
         cancel.check();
         try {
-            guard.publish(missing.size(), actual);
+            guard.publish(missing.size(), actual, cancel);
         } catch (const Error& e) {
             if (!guard.published()) throw;
             warnings.push_back({options.destDir, std::string("临时目录清理失败：") + e.what()});

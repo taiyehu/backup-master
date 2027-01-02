@@ -68,7 +68,7 @@ end
 R -> D : finish()
 alt [校验、链接与元数据处理成功]
  R -> R : 创建并登记链接，恢复目录元数据
- R -> G : publish(stageIndex, target)
+ R -> G : publish(stageIndex, target, cancel)
  R -->> A : 实际路径、恢复统计与警告
 else 写入阶段失败或取消
  R -> G : rollback()

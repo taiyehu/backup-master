@@ -39,7 +39,7 @@ class FileSystemAdapter {
  +createWrite(path)
  +createDirectory(path)
  +remove(path)
- +publish(path, expected, target)
+ +publish(path, expected, target, cancel)
  +commitArchive(temp, target, policy)
 }
 class SpecialFileHandler {
@@ -49,7 +49,7 @@ class SpecialFileHandler {
 class RestoreGuard {
  +trackCreated(path, type : EntryType)
  +rollback() : RollbackReport
- +publish(stageIndex, target)
+ +publish(stageIndex, target, cancel)
 }
 BackupService --> DirectoryScanner
 BackupService ..> FileSystemAdapter
