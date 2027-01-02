@@ -1,0 +1,53 @@
+@startgantt
+language zh
+printscale daily zoom 1.40
+project starts 2026-12-13
+print between 2026-12-13 and 2027-01-03
+<style>
+ganttDiagram {
+  FontName Microsoft YaHei
+  FontSize 14
+  FontColor #173650
+  task {
+    FontName Microsoft YaHei
+    FontSize 1
+    Padding 5 0 5 0
+    Margin 4 1 4 1
+    FontColor transparent
+    BackGroundColor #137D74
+    LineColor #137D74
+  }
+  milestone {
+    FontName Microsoft YaHei
+    FontSize 11
+    Margin 5
+    FontColor transparent
+    BackGroundColor #C27827
+    LineColor #C27827
+  }
+  timeline {
+    FontName Microsoft YaHei
+    FontSize 10
+    BackgroundColor #E6EFF5
+    LineColor #C6D5DF
+    FontColor #25475C
+  }
+}
+</style>
+' 任务名已列在左侧，条形旁不重复显示。橙色菱形表示发布或合并。
+hide footbox
+show column task
+[报告模板与建模工具　Kohn24] starts 2026-12-13 and ends 2026-12-17
+[PR #1 合并] happens 2026-12-20
+[需求分析与系统设计　Kohn24] starts 2026-12-20 and ends 2026-12-26
+[核心重构与集成测试　Kohn24] starts 2026-12-27 and lasts 1 day
+[PR #2 合并] happens 2026-12-29
+[还原、认证与自动任务　Kohn24] starts 2026-12-29 and ends 2026-12-30
+[PR #3 合并] happens 2026-12-30
+[备份还原自检与项目记录　ETL1224] as [Check] starts 2027-01-02 and lasts 1 day
+[Check] is colored in #4255A3
+[发布包文件检查　ETL1224] as [Files] starts 2027-01-02 and lasts 1 day
+[Files] is colored in #4255A3
+[还原异常复测与记录　ETL1224] as [Retest] starts 2027-01-02 and lasts 1 day
+[Retest] is colored in #4255A3
+@endgantt
