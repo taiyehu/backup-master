@@ -83,7 +83,6 @@ inline QLineEdit* passwordBox(const char* id, const QString& hint) {
 class RuleList final : public QWidget {
     QVBoxLayout* rows = new QVBoxLayout;
     QLineEdit* source;
-    bool paths;
 
     void browse(QLineEdit* edit, bool folder) {
         const QString label = folder ? "选择文件夹" : "选择文件";
@@ -102,39 +101,51 @@ class RuleList final : public QWidget {
         else edit->setText(QDir::toNativeSeparators(relative));
     }
 
-    QLineEdit* append(const QString& value, bool excluded) {
+    QLineEdit* append(const QString& value, bool excluded, bool name) {
         auto item = new QWidget;
         auto row = new QHBoxLayout(item);
         row->setContentsMargins(0, 0, 0, 0);
         auto edit = new QLineEdit(value);
-        edit->setObjectName(paths ? "pathRule" : "nameRule");
-        edit->setPlaceholderText(paths ? "输入相对路径，或从右侧选择" : "例如 *.txt 或 报告?.pdf");
-        if (paths) {
-            auto mode = new QComboBox;
-            mode->setObjectName("pathMode");
-            mode->addItems({"包含", "排除"});
-            mode->setCurrentIndex(excluded ? 1 : 0);
-            row->addWidget(mode);
-        }
+        edit->setObjectName("ruleValue");
+        auto mode = new QComboBox;
+        mode->setObjectName("ruleMode");
+        mode->addItems({"包含", "排除"});
+        mode->setCurrentIndex(excluded ? 1 : 0);
+        auto kind = new QComboBox;
+        kind->setObjectName("ruleKind");
+        kind->addItems({"路径", "名称"});
+        row->addWidget(mode);
+        row->addWidget(kind);
         row->addWidget(edit, 1);
-        if (paths) {
-            for (bool folder : {false, true}) {
-                auto pick = new QPushButton(folder ? "目录…" : "文件…");
-                row->addWidget(pick);
-                connect(pick, &QPushButton::clicked, item, [this, edit, folder] { browse(edit, folder); });
-            }
+        auto pickers = new QWidget;
+        auto buttons = new QHBoxLayout(pickers);
+        buttons->setContentsMargins(0, 0, 0, 0);
+        for (bool folder : {false, true}) {
+            auto pick = new QPushButton(folder ? "目录…" : "文件…");
+            pick->setObjectName(folder ? "ruleFolder" : "ruleFile");
+            buttons->addWidget(pick);
+            connect(pick, &QPushButton::clicked, item, [this, edit, folder] { browse(edit, folder); });
         }
+        row->addWidget(pickers);
+        auto updateKind = [edit, pickers](int index) {
+            pickers->setVisible(index == 0);
+            edit->setPlaceholderText(index == 0 ? "输入相对路径" : "例如 *.txt 或 报告?.pdf");
+        };
+        kind->setCurrentIndex(name ? 1 : 0);
+        updateKind(kind->currentIndex());
+        connect(kind, &QComboBox::currentIndexChanged, item, updateKind);
         auto remove = new QPushButton("−");
-        remove->setObjectName(paths ? "removePath" : "removeName");
+        remove->setObjectName("removeRule");
         remove->setToolTip("删除规则");
         remove->setAccessibleName("删除规则");
         remove->setStyleSheet("padding: 5px 10px;");
         row->addWidget(remove);
         rows->addWidget(item);
-        connect(remove, &QPushButton::clicked, item, [this, item, edit] {
+        connect(remove, &QPushButton::clicked, item, [this, item, edit, mode, kind] {
             if (rows->count() == 1) {
                 edit->clear();
-                if (paths) item->findChild<QComboBox*>()->setCurrentIndex(0);
+                mode->setCurrentIndex(0);
+                kind->setCurrentIndex(0);
                 edit->setFocus();
                 return;
             }
@@ -146,36 +157,40 @@ class RuleList final : public QWidget {
     }
 
 public:
-    RuleList(bool pathRules, QLineEdit* root, QScrollArea* scroll) : source(root), paths(pathRules) {
+    RuleList(QLineEdit* root, QScrollArea* scroll) : source(root) {
         auto layout = new QVBoxLayout(this);
         layout->setContentsMargins(0, 0, 0, 0);
         layout->addLayout(rows);
-        auto add = new QPushButton(paths ? "＋ 添加路径规则" : "＋ 添加名称规则");
-        add->setObjectName(paths ? "addPath" : "addName");
+        auto add = new QPushButton("＋ 添加规则");
+        add->setObjectName("addRule");
         layout->addWidget(add, 0, Qt::AlignLeft);
         connect(add, &QPushButton::clicked, this, [this, scroll] {
-            auto edit = append({}, false);
+            auto edit = append({}, false, false);
             edit->setFocus();
             QTimer::singleShot(0, edit, [scroll, edit] { scroll->ensureWidgetVisible(edit); });
         });
-        append({}, false);
+        append({}, false, false);
     }
 
     void load(const decltype(TaskOptions::filters)& values) {
         while (rows->count()) delete rows->itemAt(0)->widget();
         for (const auto& field : values) {
-            if (paths ? (field.first == "include-path" || field.first == "exclude-path") : field.first == "name")
-                append(QString::fromUtf8(field.second), field.first == "exclude-path");
+            const auto& key = field.first;
+            if (key == "include-path" || key == "exclude-path" || key == "name" || key == "exclude-name")
+                append(QString::fromUtf8(field.second), key.startsWith("exclude-"), key.endsWith("name"));
         }
-        if (!rows->count()) append({}, false);
+        if (!rows->count()) append({}, false, false);
     }
 
     void collect(TaskOptions& settings) const {
         for (int i = 0; i < rows->count(); ++i) {
             auto item = rows->itemAt(i)->widget();
-            auto value = item->findChild<QLineEdit*>()->text();
+            auto value = item->findChild<QLineEdit*>("ruleValue")->text();
             if (value.trimmed().isEmpty()) continue;
-            auto key = !paths ? "name" : item->findChild<QComboBox*>()->currentIndex() ? "exclude-path" : "include-path";
+            const bool excluded = item->findChild<QComboBox*>("ruleMode")->currentIndex() == 1;
+            const bool name = item->findChild<QComboBox*>("ruleKind")->currentIndex() == 1;
+            const auto key = name ? (excluded ? "exclude-name" : "name")
+                                  : (excluded ? "exclude-path" : "include-path");
             settings.filters.emplace_back(key, value.toUtf8());
         }
     }
@@ -185,8 +200,7 @@ class FilterDialog : public QDialog {
     using Values = std::vector<std::pair<QByteArray, QByteArray>>;
     QComboBox* ownerMode = new QComboBox;
     QLineEdit* owner = new QLineEdit;
-    RuleList* paths;
-    RuleList* patterns;
+    RuleList* rules;
     QLabel* unsupported = new QLabel;
     Values legacy;
     QList<QCheckBox*> types;
@@ -224,27 +238,28 @@ public:
             if (action) row->addWidget(action);
             form->addRow(row);
         };
-        section("路径筛选");
-        paths = new RuleList(true, source, scroll);
-        form->addRow(paths);
-        form->addRow(new QLabel("路径相对源目录。排除优先，空白规则不生效。"));
         auto help = new QPushButton("?");
-        help->setToolTip("查看名称匹配规则");
-        help->setAccessibleName("查看名称匹配规则");
+        help->setToolTip("查看路径与名称规则");
+        help->setAccessibleName("查看路径与名称规则");
         help->setStyleSheet("padding: 3px 9px; border-radius: 12px;");
         help->setObjectName("patternHelp");
         connect(help, &QPushButton::clicked, this, [this] {
-            QMessageBox::information(this, "名称通配符",
-                "只匹配文件或目录的名称，忽略大小写，不匹配完整路径。\n\n"
+            QMessageBox::information(this, "路径与名称规则",
+                "路径相对源目录，不支持通配符。名称规则适用于各级文件和目录。\n"
+                "同类包含规则满足任一条即可。路径与名称同时指定时须同时满足。\n"
+                "排除始终优先，规则顺序不影响结果。排除目录会跳过全部子项。\n\n"
+                "例如包含路径“文档”和名称“*.pdf”，排除名称“临时*”，可备份文档下除临时开头之外的 PDF 文件。\n\n"
+                "名称只匹配文件或目录的末级名称，忽略大小写，不匹配完整路径。\n\n"
                 "*.txt　匹配所有 .txt 文件，包括笔记.TXT。\n"
                 "报告?.pdf　匹配报告1.pdf，不匹配报告12.pdf。\n"
                 "项目*版本?.zip　星号可以匹配空串，例如项目版本A.zip。\n\n"
                 "其他字符按字面匹配，不支持正则表达式或 [a-z] 字符集合。");
         });
-        section("名称筛选", help);
-        patterns = new RuleList(false, source, scroll);
-        form->addRow(patterns);
-        auto hint = new QLabel("匹配任一条规则即可，忽略大小写。\n* 匹配零个或多个字符，? 匹配一个字符。");
+        section("路径与名称规则", help);
+        rules = new RuleList(source, scroll);
+        form->addRow(rules);
+        auto hint = new QLabel("路径相对源目录。排除优先，空白规则不生效。\n"
+                               "名称忽略大小写，* 匹配零个或多个字符，? 匹配一个字符。");
         hint->setWordWrap(true);
         form->addRow(hint);
         section("文件类型");
@@ -330,8 +345,7 @@ public:
     }
 
     void load(const Values& values) {
-        paths->load(values);
-        patterns->load(values);
+        rules->load(values);
         for (auto box : findChildren<QCheckBox*>()) box->setChecked(false);
         for (auto& b : bounds) if (b.size) {
             b.size->clear();
@@ -379,8 +393,7 @@ public:
     bool collect(TaskOptions& settings) const {
         auto& values = settings.filters;
         values.insert(values.end(), legacy.begin(), legacy.end());
-        paths->collect(settings);
-        patterns->collect(settings);
+        rules->collect(settings);
         for (auto box : types) if (box->isChecked()) values.emplace_back("type", box->objectName().toUtf8());
         quint64 minSize = 0;
         for (const auto& b : bounds) if (b.enabled->isChecked()) {
@@ -427,6 +440,7 @@ class FilterRow final : public QWidget {
         for (const auto& field : draft.filters) {
             const auto& key = field.first;
             if (key.endsWith("-path")) groups.insert("path");
+            else if (key == "exclude-name") groups.insert("name");
             else if (key.endsWith("-size")) groups.insert("size");
             else if (key == "before" || key == "after") groups.insert("time");
             else groups.insert(key);

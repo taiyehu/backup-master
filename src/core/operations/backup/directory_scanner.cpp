@@ -1,15 +1,12 @@
 #include "directory_scanner.h"
 #include "core/filesystem/metadata_service.h"
-#include "core/common/path_validator.h"
-#include <filesystem>
-#include <algorithm>
 
 namespace bm {
 
 std::vector<ScannedEntry> DirectoryScanner::scan(const std::string& sourceRoot,
                                                  const CancelToken& cancel,
                                                  ProgressReporter& progress,
-                                                 const std::vector<std::string>& excludedPaths) const {
+                                                 const std::function<bool(const std::string&)>& isExcluded) const {
     cancel.check();
     progress.report(Phase::SCAN, 0, 0, {});
     cancel.check();
@@ -18,9 +15,6 @@ std::vector<ScannedEntry> DirectoryScanner::scan(const std::string& sourceRoot,
     }
 
     std::vector<ScannedEntry> result;
-    std::vector<std::wstring> excluded;
-    for (const auto& path : excludedPaths)
-        excluded.push_back(std::filesystem::u8path(path).make_preferred().wstring());
     std::vector<std::string> pending;
     const auto prefix = sourceRoot + (sourceRoot.find_last_of("/\\") == sourceRoot.size() - 1
                                       ? "" : "/");
@@ -38,12 +32,7 @@ std::vector<ScannedEntry> DirectoryScanner::scan(const std::string& sourceRoot,
         ArchiveEntry entry;
         entry.path = std::move(pending.back());
         pending.pop_back();
-        if (!excluded.empty()) {
-            auto relative = std::filesystem::u8path(entry.path).make_preferred().wstring();
-            if (std::any_of(excluded.begin(), excluded.end(), [&](const auto& p) {
-                return PathValidator::within(p, relative);
-            })) continue;
-        }
+        if (isExcluded && isExcluded(entry.path)) continue;
         auto diskPath = prefix + entry.path;
         progress.report(Phase::SCAN, 0, 0, entry.path);
         cancel.check();

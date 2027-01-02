@@ -566,6 +566,12 @@ GUI-F01 已完成。scripts/preflight.ps1 通过，VS 2019 v142 运行 cmake --b
 
 GUI-F02 已完成。scripts/preflight.ps1 通过，VS 2019 v142 使用 cmake --build 和 ctest --output-on-failure -j 3，Debug、Release 各 107/107。TC56 检查列表回填、添加聚焦、切换规则、删除与空行、取消、帮助和布局顺序。build-diagrams.ps1 design-3-9 重新导出成功，35 个文档相对链接有效。未人工操作原生文件选择器或检查不同缩放比例。
 
+## GUI-F03 路径与名称组合规则
+
+依赖 GUI-F02，覆盖 FR-BK-05、FR-AU-01～03、FR-UI-01 和设计 2.3、2.5.5。统一规则行，扩展 exclude-name，扫描时跳过匹配子树。验收四种组合、排除优先、链接与空结果、旧配置及新字段往返、自动任务基线、界面回填和双配置回归。保持 BKM v3 及 C 结构布局。
+
+GUI-F03 已完成。scripts/preflight.ps1 通过。首次 Debug 测试链接报 main_window.obj LNK1163，重新编译相关对象后通过。VS 2019 v142 使用 cmake --build 及 ctest --output-on-failure -j 3，Debug、Release 各 111/111，verify-off Debug 109/109。TC56、58～60 验证四种组合、排除优先、链接、旧配置、实时摘要和 CLI 任务。scripts/package.ps1 通过 32 MiB SHA-256 往返。部署包另测五文件组合，仅还原目标 PDF 及必要目录，哈希一致。导出 4 张 UML，核对 35 个相对链接及 60 组测试记录。未人工操作原生选择器和不同缩放比例。
+
 ## M12 增量快照引擎（方案 C，仅规划）
 
 依赖 M11 验收及独立设计确认，本轮不实施。

@@ -67,7 +67,8 @@ enum bm_compression { BM_NONE, BM_RLE, BM_HUFFMAN, BM_LZ77 };
 enum bm_metadata_mode { BM_METADATA_DEFAULT, BM_METADATA_NONE, BM_METADATA_STRICT };
 
 /* 字段名与 CLI 同名，省略 --。时间使用 UTC YYYY-MM-DD 或 YYYY-MM-DDThh:mm:ss。
-   路径相对源目录，类型为 file/dir/symlink/hardlink/junction。 */
+   路径相对源目录。name 和 exclude-name 按末级名称匹配，排除目录时跳过子树。
+   类型为 file/dir/symlink/hardlink/junction。 */
 typedef struct bm_filter {
     const char* key;
     const char* value;

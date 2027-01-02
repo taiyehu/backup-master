@@ -95,7 +95,9 @@ BackupResult BackupService::backup(const BackupOptions& input, ProgressReporter&
     std::vector<ScannedEntry> entries;
     entries.push_back({options.sourceRoot, std::move(subject)});
     if (directory) {
-        auto scanned = scanner.scan(options.sourceRoot, cancel, progress, options.filter.excludedPaths);
+        auto scanned = scanner.scan(options.sourceRoot, cancel, progress, [&](const auto& path) {
+            return FilterEngine::isExplicitlyExcluded(path, options.filter);
+        });
         if (!scanned.empty() || !options.filter.empty()) {
             auto selection = FilterEngine{}.apply(scanned, options.filter, options.sourceRoot, cancel);
             entries.reserve(1 + selection.indices.size());

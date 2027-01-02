@@ -57,9 +57,9 @@ FilterRow ..> FilterDialog
 class RuleList {
  +load(values)
  +collect(settings)
- -append(value, excluded)
+ -append(value, excluded, name)
 }
-FilterDialog *-- "2" RuleList
+FilterDialog *-- "1" RuleList
 class RestorePage {
  -archivePath
  -destDir

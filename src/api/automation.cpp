@@ -57,6 +57,7 @@ Fields fields(const FilterCriteria& f) {
     for (auto& value : f.paths) out.emplace_back("include-path", value);
     for (auto& value : f.excludedPaths) out.emplace_back("exclude-path", value);
     for (auto& value : f.names) out.emplace_back("name", value);
+    for (auto& value : f.excludedNames) out.emplace_back("exclude-name", value);
     for (auto& value : f.users) out.emplace_back("owner", value);
     for (auto type : f.types) out.emplace_back("type", types[int(type)]);
     if (f.minSize) out.emplace_back("min-size", std::to_string(*f.minSize));

@@ -22,6 +22,32 @@ TEST_F(FileFixture, ExecutionLogRoundTripAndLimit) {
     EXPECT_EQ(log.history().size(), 103u);
 }
 
+TEST_F(FileFixture, ExcludedNamesChangeRealtimeBaseline) {
+    TaskCoordinator tasks;
+    ArchiveFactory factory;
+    BackupService backups(tasks, factory);
+    ProgressReporter progress;
+    ScheduleConfig c;
+    c.archiveDir = root;
+    c.sourceRoot = root + "/src";
+    c.name = "watch";
+    c.taskId = newTaskId();
+    c.realtime = true;
+    fs.createDirectory(c.sourceRoot);
+    put(c.sourceRoot + "/keep", "data");
+    auto saved = runAutomatic(c, {}, backups, progress);
+    ASSERT_EQ(saved.code, ErrorCode::OK);
+    ASSERT_FALSE(saved.baseline.empty());
+    auto same = runAutomatic(c, {}, backups, progress, nullptr, &saved);
+    ASSERT_TRUE(same.unchanged);
+    c.filter.excludedNames = {"*.tmp"};
+    auto updated = runAutomatic(c, {}, backups, progress, nullptr, &saved);
+    ASSERT_EQ(updated.code, ErrorCode::OK);
+    EXPECT_FALSE(updated.unchanged);
+    EXPECT_NE(updated.baseline, saved.baseline);
+    EXPECT_TRUE(fs.exists(updated.archive));
+}
+
 TEST_F(FileFixture, AutomaticIdentityAndSecret) {
     fs.createDirectory(root + "/src");
     put(root + "/src/data", "sample");

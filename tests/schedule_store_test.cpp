@@ -2,6 +2,37 @@
 #include "core/automation/schedule_store.h"
 
 namespace bm::test {
+TEST_F(FileFixture, OptionalExcludedNamesRoundTrip) {
+    ScheduleStore store(root);
+    ScheduleConfig old;
+    old.name = old.namePrefix = "旧任务";
+    old.taskId = newTaskId();
+    old.intervalSeconds = 60;
+    auto timed = old;
+    timed.taskId = newTaskId();
+    timed.name = timed.namePrefix = "定时";
+    auto before = serializeConfig(timed);
+    timed.filter.excludedNames = {"*.tmp", "草稿 ?"};
+    auto rt = timed;
+    rt.taskId = newTaskId();
+    rt.name = rt.namePrefix = "实时";
+    rt.realtime = true;
+    EXPECT_EQ(serializeConfig(timed).find(before + " 0 exclude-name "), 0u);
+    EXPECT_EQ(serializeConfig(old).find("exclude-name"), std::string::npos);
+    ASSERT_EQ(store.save({old, timed, rt}, 0), 1u);
+    auto saved = store.load().configs;
+    ASSERT_EQ(saved.size(), 3u);
+    EXPECT_TRUE(saved[0].filter.excludedNames.empty());
+    EXPECT_FALSE(saved[1].realtime);
+    EXPECT_TRUE(saved[2].realtime);
+    for (auto i : {1, 2}) EXPECT_EQ(saved[i].filter.excludedNames, timed.filter.excludedNames);
+    auto path = root + "/schedules.ini";
+    auto text = get(path);
+    text.replace(text.find("exclude-name 2"), 14, "exclude-name 3");
+    put(path, text);
+    EXPECT_THROW(store.load(), Error);
+}
+
 TEST_F(FileFixture, ScheduleRevisionAndAtomicSave) {
     ScheduleStore store(root), second(root);
     fs.createDirectory(root + "/src");

@@ -54,7 +54,7 @@ TEST_F(FileFixture, CliRoundTripAndExitCodes) {
     EXPECT_EQ(get(root + "/out/数据/a"), get(src + "/a"));
     EXPECT_EQ(fs.enumerate(root + "/out/数据"), fs.enumerate(src));
     run({"backup", "--source", base + "/数据", "--archive", archive, "--overwrite", "replace",
-         "--name", "a", "--compress", "rle", "--password-stdin"}, 0);
+         "--name", "a", "--exclude-name", "skip*", "--compress", "rle", "--password-stdin"}, 0);
     run({"restore", "--archive", archive, "--dest", base + "/private"}, 1, "请输入密码");
     run({"restore", "--archive", archive, "--dest", base + "/private", "--password-stdin"},
         1, "密码错误", "wrong-secret");
@@ -136,6 +136,15 @@ TEST_F(FileFixture, CliScheduleLifecycle) {
     EXPECT_TRUE(run({"realtime", "log", "--id", rt}).contains("备份成功"));
     run({"realtime", "stop", "--id", rt});
     run({"realtime", "remove", "--id", rt});
+    for (QString command : {"schedule", "realtime"}) {
+        auto key = run({command, "add", "--task-name", "排除", "--source", base + "/src",
+                        "--archive-dir", base + "/out", "--interval", "60", "--disabled",
+                        "--exclude-name", "DATA"}).left(36);
+        ASSERT_EQ(key.size(), 36);
+        run({command, "execute", "--id", key}, 1);
+        EXPECT_TRUE(run({command, "log", "--id", key}).contains("没有符合条件"));
+        run({command, "remove", "--id", key});
+    }
 }
 
 } // namespace bm::test

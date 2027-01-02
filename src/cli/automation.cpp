@@ -99,7 +99,8 @@ int automatic(int argc, wchar_t** argv) {
         if (++i >= argc || key.rfind("--", 0)) throw std::invalid_argument("option");
         auto value = std::filesystem::path(argv[i]).u8string();
         if (value.empty() || value.rfind("--", 0) == 0) throw std::invalid_argument("value");
-        if (key == "--include-path" || key == "--exclude-path" || key == "--type" || key == "--name" ||
+        if (key == "--include-path" || key == "--exclude-path" || key == "--type" ||
+            key == "--name" || key == "--exclude-name" ||
             key == "--owner" || key == "--after" || key == "--before" || key == "--min-size" || key == "--max-size") {
             fields.emplace_back(key.substr(2), value);
         } else {

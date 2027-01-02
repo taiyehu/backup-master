@@ -186,6 +186,48 @@ TEST_F(Workflow, UnsupportedArchiveVersions) {
     }
 }
 
+TEST_F(Workflow, CombinedRulesPruneBeforeOpening) {
+    fs.createDirectory(src + "/docs");
+    fs.createDirectory(src + "/docs/Cache");
+    auto locked = fs.createWrite(src + "/docs/Cache/locked.pdf");
+    put(src + "/docs/keep.pdf", "keep");
+    put(src + "/docs/draft1.PDF", "draft");
+    put(src + "/docs/other.txt", "other");
+    put(src + "/outside.pdf", "outside");
+    put(src + "/docs/internal.pdf", "private");
+    bm_filter rules[]{{"exclude-name","DRAFT?.pdf"}, {"include-path","docs"}, {"exclude-name","cache"},
+                      {"exclude-path","docs/internal.pdf"}, {"name","*.pdf"}, {"name","*.md"}};
+    backup.filters = rules;
+    backup.filter_count = uint32_t(std::size(rules));
+    ASSERT_EQ(bm_backup_execute(&backup, &saved, nullptr, nullptr, token, &error), BM_OK) << error.message;
+    ASSERT_EQ(bm_restore_execute(&restore, &restored, nullptr, nullptr, token, &error), BM_OK) << error.message;
+    EXPECT_EQ(fs.enumerate(dest + "/源"), (std::vector<std::string>{"docs"}));
+    EXPECT_EQ(fs.enumerate(dest + "/源/docs"), (std::vector<std::string>{"keep.pdf"}));
+    EXPECT_EQ(get(dest + "/源/docs/keep.pdf"), "keep");
+}
+
+TEST_F(Workflow, NameExclusionRejectsConflictsAndEmptyResults) {
+    bm_filter rule{"exclude-name", "*"};
+    backup.filters = &rule;
+    backup.filter_count = 1;
+    EXPECT_EQ(bm_backup_execute(&backup, &saved, nullptr, nullptr, token, &error), BM_ERR_FILTER_EMPTY);
+    auto single = src + "/a";
+    backup.source_root = single.c_str();
+    EXPECT_EQ(bm_backup_execute(&backup, &saved, nullptr, nullptr, token, &error), BM_ERR_INVALID_ARG);
+    backup.source_root = src.c_str();
+    rule.value = "a";
+    ASSERT_TRUE(CreateSymbolicLinkW(std::filesystem::u8path(src + "/alias").c_str(), L"a",
+                                  SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE));
+    EXPECT_EQ(bm_backup_execute(&backup, &saved, nullptr, nullptr, token, &error), BM_ERR_CONFLICT);
+    EXPECT_FALSE(fs.exists(archive));
+    fs.remove(src + "/alias");
+    std::filesystem::create_hard_link(std::filesystem::u8path(single), std::filesystem::u8path(src + "/alias"));
+    ASSERT_EQ(bm_backup_execute(&backup, &saved, nullptr, nullptr, token, &error), BM_OK) << error.message;
+    ASSERT_EQ(bm_restore_execute(&restore, &restored, nullptr, nullptr, token, &error), BM_OK);
+    EXPECT_FALSE(fs.exists(dest + "/源/a"));
+    EXPECT_EQ(get(dest + "/源/alias"), get(single));
+}
+
 TEST_F(Workflow, WindowsFiltersAndEarlyExclusion) {
     ASSERT_STREQ(bm_supported_file_types(), "file|dir|symlink|hardlink|junction");
     bm_filter filter{"type", nullptr};

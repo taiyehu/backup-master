@@ -133,7 +133,15 @@ ScheduleConfig parseConfig(const std::string& line) {
     if (in.peek() != EOF) {
         require(bool(in >> c.singleFile >> std::quoted(c.credential)));
         require(c.credential.empty() || (c.encrypted && validId(c.credential)));
-        if (in.peek() != EOF) require(bool(in >> c.realtime) && c.realtime);
+        if (in.peek() != EOF) {
+            require(bool(in >> c.realtime));
+            if (in.peek() != EOF) {
+                std::string tag;
+                require(bool(in >> tag) && tag == "exclude-name");
+                list(f.excludedNames);
+                require(!f.excludedNames.empty());
+            }
+        }
         require(in.peek() == EOF && serializeConfig(c) == line);
     } else {
         require(serializeConfig(c) == line + " 0 \"\"");
@@ -203,7 +211,12 @@ std::string serializeConfig(const ScheduleConfig& c) {
     opt(f.after);
     opt(f.before);
     out << ' ' << c.singleFile << ' ' << std::quoted(c.credential);
-    if (c.realtime) out << " 1";
+    // 没有扩展时保留原有字节表示，避免改变旧任务的实时基线摘要。
+    if (c.realtime || !f.excludedNames.empty()) out << ' ' << c.realtime;
+    if (!f.excludedNames.empty()) {
+        out << " exclude-name " << f.excludedNames.size();
+        for (const auto& name : f.excludedNames) out << ' ' << std::quoted(name);
+    }
     auto text = out.str();
     if (text.find_first_of("\r\n") != text.npos || text.find('\0') != text.npos) {
         throw Error(ErrorCode::INVALID_ARG, "任务参数含非法字符");

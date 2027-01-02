@@ -67,7 +67,7 @@ public:
 #endif
                       << "backup-master restore --archive <文件> --dest <还原位置>（按原名还原，不覆盖同名对象）\n"
                       << "备份可选 --compress none|rle|huffman|lz77，目录备份另可使用筛选参数\n"
-                      << "--include-path --exclude-path --name --type " << bm_supported_file_types() << "\n"
+                      << "--include-path --exclude-path --name --exclude-name --type " << bm_supported_file_types() << "\n"
                       << "--after --before (UTC YYYY-MM-DD 或 YYYY-MM-DDThh:mm:ss) --min-size --max-size (字节) --owner 账户名|SID|@current\n"
                       << "还原可选 --metadata none|best-effort|strict。加密或解密请用 --password-stdin。\n"
                       << "schedule add|update --task-name 名称 --source 文件或目录 --archive-dir 目录 --interval 秒 [--disabled] [--password-stdin]\n"

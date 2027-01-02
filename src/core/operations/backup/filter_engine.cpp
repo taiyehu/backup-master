@@ -43,6 +43,12 @@ bool glob(std::wstring_view text, std::wstring_view pattern) {
     return j == pattern.size();
 }
 
+bool matchesName(const std::wstring& name, const std::vector<std::string>& patterns) {
+    return std::any_of(patterns.begin(), patterns.end(), [&](const auto& pattern) {
+        return glob(name, PathValidator::decode(pattern));
+    });
+}
+
 std::wstring accountSid(const std::string& user) {
     if (user == "@current") {
         HANDLE token{};
@@ -97,14 +103,20 @@ void FilterEngine::validate(const FilterCriteria& c) {
         for (auto paths : {&c.paths, &c.excludedPaths}) {
             for (auto& p : *paths) PathValidator::validateRelativePath(p);
         }
-        for (auto& name : c.names) PathValidator::decode(name);
+        for (auto patterns : {&c.names, &c.excludedNames})
+            for (auto& name : *patterns) PathValidator::decode(name);
     } catch (const Error&) {
         throw Error(ErrorCode::INVALID_ARG, "筛选路径、名称或属主无效");
     }
 }
 
 bool FilterEngine::isExplicitlyExcluded(const std::string& path, const FilterCriteria& c) {
-    return underAny(path, c.excludedPaths);
+    if (!c.excludedPaths.empty() && underAny(path, c.excludedPaths)) return true;
+    if (c.excludedNames.empty()) return false;
+    // 对已扫描的条目也执行祖先排除，避免依赖补齐重新引入被排除的目录。
+    for (const auto& part : fs::u8path(path))
+        if (matchesName(part.wstring(), c.excludedNames)) return true;
+    return false;
 }
 
 bool FilterEngine::matches(const ScannedEntry& item, const FilterCriteria& c) {
@@ -121,12 +133,7 @@ bool FilterEngine::matches(const ScannedEntry& item, const FilterCriteria& c) {
         default: return false;
         }
     })) return false;
-    if (!c.names.empty()) {
-        auto name = fs::u8path(e.path).filename().wstring();
-        if (std::none_of(c.names.begin(), c.names.end(), [&](auto& p) {
-            return glob(name, PathValidator::decode(p));
-        })) return false;
-    }
+    if (!c.names.empty() && !matchesName(fs::u8path(e.path).filename().wstring(), c.names)) return false;
     if ((c.minSize || c.maxSize) && (e.type != EntryType::REGULAR ||
         (c.minSize && e.dataLen < *c.minSize) || (c.maxSize && e.dataLen > *c.maxSize))) return false;
     if ((c.after || c.before || !c.users.empty()) && !e.metadata) return false;

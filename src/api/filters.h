@@ -51,6 +51,7 @@ inline FilterCriteria parseFilters(const bm_filter* filters, uint32_t count) {
         if (key == "include-path") c.paths.emplace_back(v);
         else if (key == "exclude-path") c.excludedPaths.emplace_back(v);
         else if (key == "name") c.names.emplace_back(v);
+        else if (key == "exclude-name") c.excludedNames.emplace_back(v);
         else if (key == "owner") c.users.emplace_back(v);
         else if (key == "type" && types.count(v)) c.types.push_back(types.at(v));
         else if (key == "min-size") c.minSize = std::min(c.minSize.value_or(UINT64_MAX), number(v));

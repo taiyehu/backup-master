@@ -30,7 +30,7 @@ class BackupOptions {
  +compression : CompressionAlgo
 }
 class DirectoryScanner {
- +scan(sourceRoot, cancel, progress, excludedPaths) : ScannedEntry [0..*]
+ +scan(sourceRoot, cancel, progress, isExcluded) : ScannedEntry [0..*]
 }
 class ScannedEntry {
  +diskPath : String
@@ -41,7 +41,7 @@ class ScannedEntry {
 class FilterEngine {
  +apply(entries, criteria) : FilterResult
  -matches(entry, criteria) : Boolean
- -isExplicitlyExcluded(path, criteria) : Boolean
+ +isExplicitlyExcluded(path, criteria) : Boolean
  -resolveDependencies(entries, selected, excluded)
 }
 class FilterResult {
@@ -51,6 +51,8 @@ class FilterCriteria {
  +paths : String [0..*]
  +types : FilterFileType [0..*]
  +names : String [0..*]
+ +excludedNames : String [0..*]
+ +excludedPaths : String [0..*]
  +timeRange
  +sizeRange
  +users : String [0..*]

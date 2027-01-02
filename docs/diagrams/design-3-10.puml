@@ -22,7 +22,7 @@ skinparam classBorderColor black
 hide empty members
 skinparam linetype spline
 class DirectoryScanner {
- +scan(sourceRoot, cancel, progress, excludedPaths)
+ +scan(sourceRoot, cancel, progress, isExcluded)
 }
 class RestoreService {
  +restore(options, progress, cancel)

@@ -48,7 +48,7 @@ break [任务槽已占用]
 end
 B -> B : 校验参数与路径
 alt [目录]
-B -> D : scan(sourceRoot, cancel, progress, excludedPaths)
+B -> D : scan(sourceRoot, cancel, progress, isExcluded)
 D -->> B : 先序条目
 B -> F : apply()
 F -->> B : 筛选及依赖补齐结果
