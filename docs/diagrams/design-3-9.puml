@@ -39,9 +39,21 @@ class TaskProgressDialog {
 class BackupPage {
  -sourceRoot
  -archivePath
- +configureFilters()
  +startBackup()
 }
+class FilterRow {
+ -draft : TaskOptions
+ +load(options)
+ +collect(options)
+ -refresh()
+}
+class FilterDialog {
+ +load(values)
+ +collect(settings) : Boolean
+}
+BackupPage *-- FilterRow
+ScheduleEditDialog *-- FilterRow
+FilterRow ..> FilterDialog
 class RestorePage {
  -archivePath
  -destDir

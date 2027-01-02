@@ -7,6 +7,8 @@
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QScrollArea>
+#include <QScreen>
+#include <QSet>
 #include <QSpinBox>
 #include <QTimer>
 #include <QDateTimeEdit>
@@ -89,7 +91,9 @@ class FilterDialog : public QDialog {
 
     struct Bound {
         QCheckBox* enabled;
-        QDateTimeEdit* time;
+        QDateEdit* date;
+        QTimeEdit* time;
+        QDateTime localTime() const { return QDateTime(date->date(), time->time()); }
         QLineEdit* size;
         QComboBox* unit;
     };
@@ -98,7 +102,27 @@ class FilterDialog : public QDialog {
 public:
     explicit FilterDialog(QWidget* parent, QLineEdit* source = nullptr) : QDialog(parent) {
         setWindowTitle("筛选备份条目");
-        auto form = new QFormLayout(this);
+        auto layout = new QVBoxLayout(this);
+        auto scroll = new QScrollArea;
+        scroll->setFrameShape(QFrame::NoFrame);
+        scroll->setWidgetResizable(true);
+        auto body = new QWidget;
+        auto form = new QFormLayout(body);
+        form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+        form->setVerticalSpacing(8);
+        scroll->setWidget(body);
+        layout->addWidget(scroll);
+        resize(QSize(660, 830).boundedTo(screen()->availableGeometry().size() - QSize(40, 80)));
+        auto section = [&](QString title, QPushButton* action = nullptr) {
+            auto row = new QHBoxLayout;
+            auto heading = new QLabel(title);
+            heading->setStyleSheet("font-weight: bold; color: #2055be; padding-top: 5px;");
+            row->addWidget(heading);
+            row->addStretch();
+            if (action) row->addWidget(action);
+            form->addRow(row);
+        };
+        section("路径筛选");
         form->addRow(new QLabel("路径相对源目录，每行一个。排除优先，未设置的条件不限。"));
         auto paths = [&](QString key, QString label) {
             auto row = new QHBoxLayout;
@@ -132,10 +156,7 @@ public:
         };
         paths("include-path", "包含路径");
         paths("exclude-path", "排除路径");
-        patterns->setObjectName("name");
-        patterns->setFixedHeight(54);
-        patterns->setPlaceholderText("每行一个，例如 *.txt 或 报告?.pdf");
-        form->addRow("名称", patterns);
+        section("文件类型");
         auto checks = new QHBoxLayout;
         const QMap<QByteArray, QString> labels{{"file","普通文件"},{"dir","目录"},{"symlink","符号链接"},
                                                {"hardlink","硬链接"},{"junction","目录联接"}};
@@ -145,23 +166,44 @@ public:
             checks->addWidget(box);
             types.append(box);
         }
-        form->addRow("文件类型", checks);
+        form->addRow(checks);
         unsupported->hide();
         form->addRow(unsupported);
+        auto help = new QPushButton("通配符帮助");
+        help->setObjectName("patternHelp");
+        connect(help, &QPushButton::clicked, this, [this] {
+            QMessageBox::information(this, "名称通配符",
+                "只匹配文件或目录的名称，忽略大小写，不匹配完整路径。\n\n"
+                "*.txt　匹配所有 .txt 文件，包括笔记.TXT。\n"
+                "报告?.pdf　匹配报告1.pdf，不匹配报告12.pdf。\n"
+                "项目*版本?.zip　星号可以匹配空串，例如项目版本A.zip。\n\n"
+                "其他字符按字面匹配，不支持正则表达式或 [a-z] 字符集合。");
+        });
+        section("名称筛选", help);
+        patterns->setObjectName("name");
+        patterns->setFixedHeight(68);
+        patterns->setPlaceholderText("例如 *.txt 或 报告?.pdf");
+        form->addRow(patterns);
+        auto hint = new QLabel("每行一条，匹配任一条即可，忽略大小写。\n* 匹配零个或多个字符，? 匹配一个字符。");
+        hint->setWordWrap(true);
+        form->addRow(hint);
         for (bool time : {true, false}) {
-            auto row = new QHBoxLayout;
+            section(time ? "修改时间（本地时间）" : "文件大小");
             for (bool lower : {true, false}) {
                 Bound b{};
-                b.enabled = new QCheckBox(lower ? "从" : "至");
+                auto row = new QHBoxLayout;
+                b.enabled = new QCheckBox(time ? (lower ? "起始时间" : "结束时间") : (lower ? "最小值" : "最大值"));
                 b.enabled->setObjectName(time ? (lower ? "after" : "before") : (lower ? "min-size" : "max-size"));
-                row->addWidget(b.enabled);
                 if (time) {
-                    b.time = new QDateTimeEdit(QDateTime::currentDateTime());
-                    b.time->setCalendarPopup(true);
-                    b.time->setDisplayFormat("yyyy-MM-dd HH:mm:ss");
-                    row->addWidget(b.time);
-                    b.time->setEnabled(false);
-                    connect(b.enabled, &QCheckBox::toggled, b.time, &QWidget::setEnabled);
+                    b.date = new QDateEdit(QDate::currentDate());
+                    b.date->setObjectName(b.enabled->objectName() + "-date");
+                    b.date->setCalendarPopup(true);
+                    b.date->setDisplayFormat("yyyy-MM-dd");
+                    b.time = new QTimeEdit(lower ? QTime(0, 0) : QTime(23, 59, 59));
+                    b.time->setObjectName(b.enabled->objectName() + "-time");
+                    b.time->setDisplayFormat("HH:mm:ss");
+                    row->addWidget(b.date, 3);
+                    row->addWidget(b.time, 2);
                 } else {
                     b.size = new QLineEdit;
                     b.size->setObjectName(b.enabled->objectName() + "-value");
@@ -171,15 +213,17 @@ public:
                     b.unit->addItems({"B","KiB","MiB","GiB","TiB"});
                     row->addWidget(b.size);
                     row->addWidget(b.unit);
-                    for (QWidget* widget : QList<QWidget*>{b.size, b.unit}) {
-                        widget->setEnabled(false);
-                        connect(b.enabled, &QCheckBox::toggled, widget, &QWidget::setEnabled);
-                    }
                 }
+                for (int i = 0; i < row->count(); ++i) {
+                    auto widget = row->itemAt(i)->widget();
+                    widget->setEnabled(false);
+                    connect(b.enabled, &QCheckBox::toggled, widget, &QWidget::setEnabled);
+                }
+                form->addRow(b.enabled, row);
                 bounds.append(b);
             }
-            form->addRow(time ? "本地修改时间" : "文件大小", row);
         }
+        section("文件属主");
         auto user = new QHBoxLayout;
         ownerMode->setObjectName("ownerMode");
         ownerMode->addItems({"不限","当前用户","指定 Windows 账户","指定 SID"});
@@ -189,10 +233,18 @@ public:
         connect(ownerMode, &QComboBox::currentIndexChanged, owner, [this](int i) { owner->setEnabled(i >= 2); });
         user->addWidget(ownerMode);
         user->addWidget(owner);
-        form->addRow("属主", user);
+        form->addRow(user);
         auto buttons = new QDialogButtonBox;
         connect(buttons->addButton("重置", QDialogButtonBox::ResetRole), &QPushButton::clicked, this, [this] { load({}); });
-        connect(buttons->addButton("应用", QDialogButtonBox::AcceptRole), &QPushButton::clicked, this, [this] {
+        auto apply = buttons->addButton("应用", QDialogButtonBox::AcceptRole);
+        apply->setProperty("primary", true);
+        apply->setDefault(true);
+        connect(apply, &QPushButton::clicked, this, [this] {
+            if (bounds[0].enabled->isChecked() && bounds[1].enabled->isChecked() &&
+                bounds[0].localTime() > bounds[1].localTime()) {
+                QMessageBox::warning(this, "修改时间", "起始时间不能晚于结束时间。");
+                return;
+            }
             TaskOptions options;
             if (!collect(options)) {
                 QMessageBox::warning(this, "筛选条件", "请检查大小、时间范围和属主，旧类型需重置后重新选择。");
@@ -201,7 +253,7 @@ public:
             accept();
         });
         connect(buttons->addButton("取消", QDialogButtonBox::RejectRole), &QPushButton::clicked, this, &QDialog::reject);
-        form->addRow(buttons);
+        layout->addWidget(buttons);
     }
 
     void load(const Values& values) {
@@ -210,6 +262,9 @@ public:
         for (auto& b : bounds) if (b.size) {
             b.size->clear();
             b.unit->setCurrentIndex(0);
+        } else {
+            b.date->setDate(QDate::currentDate());
+            b.time->setTime(b.enabled->objectName() == "after" ? QTime(0, 0) : QTime(23, 59, 59));
         }
         patterns->clear();
         owner->clear();
@@ -229,8 +284,11 @@ public:
                 users << value;
             } else for (auto& b : bounds) if (b.enabled->objectName() == key) {
                 b.enabled->setChecked(true);
-                if (b.time) b.time->setDateTime(QDateTime::fromString(value + "Z", Qt::ISODate).toLocalTime());
-                else b.size->setText(value);
+                if (b.time) {
+                    auto local = QDateTime::fromString(value + "Z", Qt::ISODate).toLocalTime();
+                    b.date->setDate(local.date());
+                    b.time->setTime(local.time());
+                } else b.size->setText(value);
             }
         }
         if (users.size() == 1 && users.front() == "@current") {
@@ -258,7 +316,8 @@ public:
         for (const auto& b : bounds) if (b.enabled->isChecked()) {
             auto key = b.enabled->objectName().toUtf8();
             if (b.time) {
-                values.emplace_back(key, b.time->dateTime().toUTC().toString("yyyy-MM-dd'T'HH:mm:ss").toUtf8());
+                if (!b.localTime().isValid()) return false;
+                values.emplace_back(key, b.localTime().toUTC().toString("yyyy-MM-dd'T'HH:mm:ss").toUtf8());
             } else {
                 bool ok{};
                 auto size = b.size->text().toULongLong(&ok);
@@ -280,7 +339,67 @@ public:
             }
         }
         return legacy.empty() && (!bounds[0].enabled->isChecked() || !bounds[1].enabled->isChecked() ||
-            bounds[0].time->dateTime() <= bounds[1].time->dateTime());
+            bounds[0].localTime() <= bounds[1].localTime());
+    }
+};
+
+// 只在应用后替换草稿。开关与源类型共同决定是否提交条件。
+class FilterRow final : public QWidget {
+    QCheckBox* enabled = new QCheckBox("启用筛选");
+    QPushButton* settings = new QPushButton("设置筛选条件…");
+    QLabel* summary = new QLabel;
+    TaskOptions draft;
+
+    void refresh() {
+        const bool active = enabled->isEnabled() && enabled->isChecked();
+        settings->setEnabled(active);
+        QSet<QByteArray> groups;
+        for (const auto& field : draft.filters) {
+            const auto& key = field.first;
+            if (key.endsWith("-path")) groups.insert("path");
+            else if (key.endsWith("-size")) groups.insert("size");
+            else if (key == "before" || key == "after") groups.insert("time");
+            else groups.insert(key);
+        }
+        summary->setText(groups.empty() ? "未限制范围" : QString("已设置 %1 类条件").arg(groups.size()));
+        summary->setVisible(active);
+    }
+
+public:
+    FilterRow(QFormLayout* form, QLineEdit* source, QString id) {
+        auto row = new QHBoxLayout(this);
+        row->setContentsMargins(0, 0, 0, 0);
+        enabled->setObjectName(id + "Enabled");
+        settings->setObjectName(id);
+        summary->setObjectName(id + "Summary");
+        row->addWidget(settings);
+        row->addWidget(summary);
+        row->addStretch();
+        form->addRow(enabled, this);
+        connect(enabled, &QCheckBox::toggled, this, [this] { refresh(); });
+        connect(source, &QLineEdit::textChanged, this, [this](const QString& path) {
+            enabled->setEnabled(!QFileInfo(path).isFile());
+            refresh();
+        });
+        connect(settings, &QPushButton::clicked, this, [this, source] {
+            FilterDialog dialog(this, source);
+            dialog.load(draft.filters);
+            if (dialog.exec() != QDialog::Accepted) return;
+            TaskOptions next;
+            if (dialog.collect(next)) draft.filters = std::move(next.filters);
+            refresh();
+        });
+        refresh();
+    }
+
+    void load(const TaskOptions& options) {
+        draft.filters = options.filters;
+        enabled->setChecked(!draft.filters.empty());
+        refresh();
+    }
+
+    void collect(TaskOptions& options) const {
+        if (enabled->isEnabled() && enabled->isChecked()) options.filters = draft.filters;
     }
 };
 

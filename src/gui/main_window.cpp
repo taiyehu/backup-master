@@ -75,13 +75,10 @@ public:
         auto algorithms = new QComboBox;
         algorithms->setObjectName("compression");
         algorithms->addItems({"无压缩", "RLE", "Huffman", "LZ77"});
-        auto row = new QHBoxLayout;
-        row->addWidget(algorithms, 1);
-        auto filter = new QPushButton("筛选…");
-        filter->setObjectName("backupFilter");
+        form->addRow("压缩算法", algorithms);
+        auto filters = new FilterRow(form, source, "backupFilter");
         connect(source, &QLineEdit::textChanged, this, [=](const QString& path) {
             QFileInfo info(path);
-            filter->setEnabled(!info.isFile());
             if (!info.exists() || info.fileName().isEmpty()) return;
             auto suggested = QDir::toNativeSeparators(info.dir().filePath(info.fileName() + ".bkm"));
             if (archive->text().isEmpty() || archive->text() == archive->property("suggested").toString()) {
@@ -89,21 +86,7 @@ public:
             }
             archive->setProperty("suggested", suggested);
         });
-        auto dialog = new FilterDialog(this, source);
-        connect(filter, &QPushButton::clicked, this, [=] {
-            TaskOptions previous;
-            dialog->collect(previous);
-            if (dialog->exec() != QDialog::Accepted) {
-                dialog->load(previous.filters);
-                return;
-            }
-            TaskOptions options;
-            dialog->collect(options);
-            filter->setText(options.filters.empty() ? "筛选…" : "筛选已启用…");
-        });
-        row->addWidget(filter);
-        form->addRow("压缩", row);
-        auto encrypt = new QCheckBox("加密");
+        auto encrypt = new QCheckBox("启用加密");
         encrypt->setObjectName("encrypt");
         auto passwords = new QHBoxLayout;
         auto password = passwordBox("password", "输入密码");
@@ -126,7 +109,7 @@ public:
             auto settings = std::make_shared<TaskOptions>();
             settings->policy = policy->currentIndex();
             settings->compression = algorithms->currentIndex();
-            if (filter->isEnabled()) dialog->collect(*settings);
+            filters->collect(*settings);
             if (encrypt->isChecked()) {
                 if (password->text().isEmpty() || password->text() != confirm->text()) {
                     QMessageBox::warning(this, "密码无效", "请输入两次相同的非空密码。");

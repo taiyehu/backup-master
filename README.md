@@ -119,7 +119,7 @@ Set-Location .\build\v142\windows-msvc-release\Release
 
 ### Windows 文件与筛选
 
-手动、定时和实时备份共用筛选条件。路径相对源目录，支持两种斜杠，排除目录后不会进入该目录。GUI 按本地时间选择范围，大小可选 B 到 TiB。CLI 使用 UTC 和字节，例如以下命令只备份文档目录内的普通文件，跳过缓存。
+手动、定时和实时备份共用筛选条件。路径相对源目录，支持两种斜杠，排除目录后不会进入该目录。GUI 勾选“启用筛选”后点击“设置筛选条件…”，定时和实时任务的入口在高级设置中。日期和时间分别设置，按本地时间计算，大小可选 B 到 TiB。名称每行一条，忽略大小写，`*` 匹配零个或多个字符，`?` 匹配一个字符，例如 `报告?.pdf`。CLI 使用 UTC 和字节，例如以下命令只备份文档目录内的普通文件，跳过缓存。
 
 ```powershell
 .\backup-master.exe backup --source 'D:\Data' --archive 'D:\Archives\docs.bkm' --include-path '文档' --exclude-path '文档\缓存' --type file
