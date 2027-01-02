@@ -13,6 +13,7 @@ struct BackupOptions {
     ArchiveOptions archive{};
     // 自动任务可在扫描后比较基线，返回 false 时不创建临时归档。
     std::function<bool(const std::vector<ScannedEntry>&)> shouldStore;
+    std::function<void(const std::string&)> reportWarnings;
 };
 
 struct ArchiveReference {
@@ -22,6 +23,7 @@ struct ArchiveReference {
 
 struct BackupResult : ArchiveReference {
     uint64_t entryCount{}, dataBytes{};
+    std::string warnings;
 };
 
 class IBackupStorage {

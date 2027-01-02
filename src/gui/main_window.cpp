@@ -89,17 +89,12 @@ public:
             }
             archive->setProperty("suggested", suggested);
         });
-        auto dialog = new FilterDialog(this);
+        auto dialog = new FilterDialog(this, source);
         connect(filter, &QPushButton::clicked, this, [=] {
-            auto edits = dialog->findChildren<QLineEdit*>();
-            auto boxes = dialog->findChildren<QCheckBox*>();
-            QStringList values;
-            QList<bool> checked;
-            for (auto edit : edits) values << edit->text();
-            for (auto box : boxes) checked << box->isChecked();
+            TaskOptions previous;
+            dialog->collect(previous);
             if (dialog->exec() != QDialog::Accepted) {
-                for (auto edit : edits) edit->setText(values.takeFirst());
-                for (auto box : boxes) box->setChecked(checked.takeFirst());
+                dialog->load(previous.filters);
                 return;
             }
             TaskOptions options;

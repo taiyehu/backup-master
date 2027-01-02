@@ -162,11 +162,13 @@ void CoreClient::start(Operation operation, QString first, QString second, Optio
                 bm_backup_result saved{};
                 saved.struct_size = sizeof(saved);
                 result->code = bm_backup_execute(&options, &saved, onProgress, this, token, &error);
+                std::unique_ptr<void, decltype(&bm_free)> warning(saved.warnings, bm_free);
                 std::unique_ptr<void, decltype(&bm_free)> owner(saved.archive_path, bm_free);
                 if (!result->code) {
                     result->archive = QString::fromUtf8(saved.archive_path);
                     result->message = QString("备份成功，共 %1 项，%2 字节。\n%3")
                         .arg(saved.entry_count).arg(saved.data_bytes).arg(result->archive);
+                    if (saved.warnings) result->message += "\n备份警告：\n" + QString::fromUtf8(saved.warnings);
                 }
             } else {
                 bm_restore_options options{sizeof(options), a.constData(), b.constData()};

@@ -167,7 +167,7 @@ GUI 主线程负责显示和交互，`CoreClient` 将同步的备份、还原和
 
 | 变化范围 | 调用契约 | 扩展时需要保持的行为 |
 | --- | --- | --- |
-| 归档格式 | `ArchiveFactory` 创建读写器，业务层按 `ArchiveEntry` 读写条目 | 写入前检查格式能否保存所选条目类型、元数据和算法组合。无法表示时返回 `BM_ERR_UNSUPPORTED`，不得丢弃信息 |
+| 归档格式 | `ArchiveFactory` 创建读写器，业务层按 `ArchiveEntry` 读写条目 | 写入前检查格式能否保存所选条目类型、元数据和算法组合。不支持的对象返回 `BM_ERR_UNSUPPORTED`，默认流之外的数据和存储属性按第 2.5.5 节提示 |
 | 压缩算法 | `CodecFactory` 创建 `CompressionCodec` 策略，按块压缩与解压 | 追加算法标识，保留原标识及解码行为 |
 | 加密方案 | `CodecFactory` 创建 `Cipher` 策略，装饰器通过它处理字节流，格式实现保存并解析方案参数 | 仅支持当前方案，拒绝无法识别的参数组合 |
 | 筛选条件 | `FilterEngine` 组合各类条件的判断函数 | 保持排除优先、同类并集、异类交集及依赖补齐规则 |
@@ -248,7 +248,7 @@ BM_API void bm_free(void* data);
 | `bm_version` | 返回核心库语义版本号字符串 |
 | `bm_cancel_create` / `bm_cancel_request` / `bm_cancel_destroy` | 创建、请求取消、销毁取消句柄 |
 | `bm_free` | 释放核心库返回的动态结果，空指针无操作。禁止跨库使用 `free` 或 `delete` |
-| `bm_backup_execute` | 执行一次备份；输入 `bm_backup_options`（手动指定普通文件或目录、归档路径、覆盖策略、压缩算法、可选密码与筛选条件），返回 `bm_backup_result`（归档路径、条目数、数据字节数） |
+| `bm_backup_execute` | 执行一次备份；输入 `bm_backup_options`（手动指定普通文件或目录、归档路径、覆盖策略、压缩算法、可选密码与筛选条件），返回 `bm_backup_result`（归档路径、条目数、数据字节数和警告文本） |
 | `bm_restore_execute` | 执行一次还原；输入 `bm_restore_options`（归档路径、目标目录、可选密码、元数据恢复模式），返回 `bm_restore_result`（恢复文件数、目录数、链接数、元数据警告列表、失败或取消时的回滚报告）。末尾追加 UTF-8 路径指针 `actual_path`，仅在调用方容量足够且成功时返回，由调用方用 `bm_free` 释放 |
 | `bm_verify_execute` | 只读验证归档；输入 `bm_verify_options`（归档路径与可选密码），返回 `bm_verify_result`（是否有效、条目数、压缩算法、是否加密、出错条目与原因） |
 | `bm_schedule_create` / `bm_schedule_update` / `bm_schedule_remove` / `bm_schedule_list` | 创建、修改、删除、查询定时任务；创建返回任务 UUID，查询返回配置版本号，增删改提交预期版本并返回新版本。列表只输出非敏感字段 |
@@ -468,7 +468,7 @@ BM_API void bm_free(void* data);
 
 - 采集通过 Win32 安全接口读取属主 SID、主组 SID 与自相对安全描述符（含 DACL），时间通过文件时间接口读取，属性通过文件属性接口读取；支持持久 ACL 的卷必须读出安全信息，基本信息或必需安全信息读取失败终止备份。
 - 恢复属主、主组及 DACL（含保护状态和继承标志）使用安全接口，创建及写入时间、只读、隐藏、系统和归档属性通过 FileBasicInfo 设置并核对，访问及变更时间尽力恢复，不承诺 SACL 和扩展属性；读取只读属性后再写入内容的条目在恢复内容前临时清除只读属性，最后按归档值恢复。
-- 元数据恢复模式：`none` 不恢复元数据；`best-effort`（默认）逐条目尝试，失败条目收集为警告并继续；`strict` 任一必需元数据恢复失败即回滚本次还原并返回错误。
+- 元数据恢复模式：`none` 不恢复元数据；`best-effort`（默认）逐条目尝试，失败条目收集为警告并继续；`strict` 任一必需元数据恢复失败即回滚本次还原并返回错误。先取得属性写句柄，再设置属主、主组和 DACL，核对保护位、自动继承状态和各条 ACE，最后写回属性与时间，避免权限操作改变归档属性。
 
 #### 2.4.4 压缩分块与加密封装
 
@@ -558,8 +558,8 @@ LZ77 在单个分块内进行滑动窗口压缩，窗口不跨分块以便独立
 
 筛选算法：
 
-- bm_supported_file_types 提供库持有的类型名。FilterFileType 独立于归档类型。file 包含所有普通文件，hardlink 选中链接数大于一的文件，dir、symlink 和 junction 分别匹配普通目录、符号链接和目录联接。旧任务的软链接包含联接，旧管道、设备和套接字条件保留并阻止启动，新请求返回 BM_ERR_UNSUPPORTED。
-- 三种目录备份共用筛选框。包含和排除路径可选文件、目录或输入相对路径，反斜杠转正斜杠后严格校验。单文件禁用筛选。时间上下界分别启用，本地日期时间转 UTC，命令行仍用 UTC。大小按 B、KiB、MiB、GiB、TiB 换算并检查溢出。属主可不限、选当前用户、指定账户或 SID，无法解析的输入报错。
+- `bm_supported_file_types()` 返回以竖线分隔、由库持有的静态类型名。FilterFileType 独立于归档类型。file 包含所有普通文件，hardlink 选中链接数大于一的文件，dir、symlink 和 junction 分别匹配普通目录、符号链接和目录联接。旧任务的软链接包含联接，旧管道、设备和套接字条件保留并阻止启动，新请求返回 BM_ERR_UNSUPPORTED。
+- 三种目录备份共用筛选框。包含和排除路径可选文件、目录或输入相对路径，反斜杠转正斜杠后严格校验。单文件禁用筛选。时间上下界分别启用，本地日期时间转 UTC，命令行仍用 UTC。大小按 B、KiB、MiB、GiB、TiB 换算并检查溢出。属主可不限、选当前用户（@current）、指定账户或 SID，无法解析的输入报错。
 
 - 每类条件由独立判断函数处理。条件分为路径、类型、名称、时间、尺寸、用户六类：同类条件之间取并集（满足任一即可），不同类条件之间取交集（全部满足），排除条件优先于包含条件。
 - 判定顺序：先检查排除路径，命中即排除且记录为“显式排除”；再检查包含路径、类型集合、名称通配符（不区分大小写，`*` 匹配任意串、`?` 匹配单字符，匹配条目最后一级名称）、修改时间范围（闭区间）、普通文件尺寸范围（非普通文件不匹配尺寸条件）与属主 SID/名称。
@@ -974,7 +974,7 @@ BKM 将数据 CRC 放在条目头内。普通文件用同一只读句柄先分�
 | `createDirectory(path)` / `remove(path)` | 创建目录及删除指定对象；链接按链接本身处理 |
 | `commitArchive(temp, target, policy)` | 在同卷内按覆盖策略原子提交临时归档 |
 
-`MetadataService` 引用 `FileSystemAdapter`，用 `readMetadata(path)` 采集属主、权限、属性和时间，用 `restoreMetadata(path, record, mode)` 返回恢复结果。`RestoreService` 决定目录元数据的恢复时机和失败策略。
+`MetadataService` 引用 `FileSystemAdapter`，用 `backupWarning(path, attributes)` 检查数据流和存储属性，用 `readMetadata(path)` 采集属主、权限、属性和时间，用 `restoreMetadata(path, record, mode)` 返回恢复结果。`RestoreService` 决定目录元数据的恢复时机和失败策略。
 
 `SpecialFileHandler` 通过 `isSupported(type)` 查询能力，通过 `restore(entry, destination, onCreated)` 按类型分派到符号链接、目录联接或硬链接创建函数。创建成功立即回调登记，供还原失败时回滚。无法恢复的类型返回 `BM_ERR_UNSUPPORTED`。
 

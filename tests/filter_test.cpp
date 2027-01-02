@@ -20,7 +20,7 @@ TEST_F(FileFixture, FilterSixClassesAndDependencies) {
     FilterCriteria c;
     c.paths = {"SUB", "skip.txt"};
     c.excludedPaths = {"skip.txt"};
-    c.types = {EntryType::REGULAR};
+    c.types = {FilterFileType::REGULAR};
     c.names = {"*.bin", "?.TXT"};
     c.after = c.before = entries[2].entry.metadata->lastWriteTime;
     c.minSize = c.maxSize = 3;
@@ -31,8 +31,16 @@ TEST_F(FileFixture, FilterSixClassesAndDependencies) {
     EXPECT_THROW(filter(), Error);
     c = {};
     c.names = {"zz"};
-    EXPECT_EQ(filter(), (std::vector<size_t>{1, 2, 4, 5}));
+    EXPECT_EQ(filter(), (std::vector<size_t>{4, 5}));
     c.excludedPaths = {"sub"};
+    EXPECT_EQ(filter(), (std::vector<size_t>{4, 5}));
+    c.types = {FilterFileType::HARDLINK};
+    c.names.clear();
+    c.minSize = c.maxSize = 3;
+    EXPECT_EQ(filter(), (std::vector<size_t>{4}));
+    c = {};
+    c.names = {"zz"};
+    c.excludedPaths = {"z"};
     try {
         filter();
         FAIL();

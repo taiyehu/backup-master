@@ -19,6 +19,34 @@ TEST(Scanner, SymbolicLinkPreservesRelativeTarget) {
     EXPECT_THROW(decodeLink(data, sizeof(data) - 1, "link", info), Error);
 }
 
+TEST(Scanner, RejectVolumeMountEvenWithDriveDisplayName) {
+    struct {
+        DWORD tag;
+        WORD size, reserved, offset, length, printOffset, printLength;
+        wchar_t names[128];
+    } record{};
+    record.tag = IO_REPARSE_TAG_MOUNT_POINT;
+    std::wstring actual = L"\\??\\Volume{01020304-0000-0000-0000-000000000000}\\";
+    std::wstring display = L"C:\\folder";
+    record.length = WORD(actual.size() * 2);
+    record.printOffset = record.length + 2;
+    record.printLength = WORD(display.size() * 2);
+    record.size = 8 + record.printOffset + record.printLength + 2;
+    std::copy(actual.begin(), actual.end(), record.names);
+    std::copy(display.begin(), display.end(), record.names + actual.size() + 1);
+    FileInfo info;
+    info.directoryLink = true;
+    auto decode = [&] { decodeLink(reinterpret_cast<const unsigned char*>(&record), sizeof(record), "mount", info); };
+    try {
+        decode();
+        FAIL();
+    } catch (const Error& e) {
+        EXPECT_EQ(e.code(), ErrorCode::UNSUPPORTED);
+    }
+    record.tag = 0x80000023;
+    EXPECT_THROW(decode(), Error);
+}
+
 TEST_F(FileFixture, DirectorySymlinkDoesNotTraverseTarget) {
     const auto link = root + "/link";
     const auto name = std::filesystem::u8path(link);
@@ -62,9 +90,11 @@ TEST_F(FileFixture, OrdinalPreorderAndLinks) {
     EXPECT_EQ(items[2].entry.type, EntryType::REGULAR);
     EXPECT_EQ(items[2].entry.dataLen, 5u);
     EXPECT_EQ(items[3].entry.type, EntryType::DIRECTORY);
-    EXPECT_EQ(items[4].entry.type, EntryType::HARDLINK);
-    EXPECT_EQ(items[4].entry.linkTarget, "a/first");
-    EXPECT_EQ(items[4].entry.dataLen, 7u);
+    EXPECT_EQ(items[4].entry.type, EntryType::REGULAR);
+    EXPECT_EQ(items[4].id, items[2].id);
+    EXPECT_EQ(items[4].linkCount, 2u);
+    EXPECT_EQ(items[4].entry.dataLen, 5u);
+    EXPECT_TRUE(items[4].entry.metadata);
     EXPECT_EQ(items[5].entry.type, EntryType::SYMLINK);
     EXPECT_TRUE(items[5].entry.junction);
     EXPECT_TRUE(items[5].entry.directoryLink);

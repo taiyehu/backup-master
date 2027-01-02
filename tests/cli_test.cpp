@@ -40,6 +40,10 @@ TEST_F(FileFixture, CliRoundTripAndExitCodes) {
         }
     };
     run({"backup"}, 2);
+    run({"backup", "--source", base + "/数据", "--archive", archive, "--type", "pipe"}, 1, "不支持");
+    put(src + "/a:Zone.Identifier", "zone");
+    run({"backup", "--source", base + "/数据", "--archive", base + "/types.bkm", "--type", "file",
+         "--owner", "@current"}, 0, "ADS");
     run({"backup", "--source", base + "/数据/a", "--archive", base + "/single.bkm"}, 0);
     run({"restore", "--archive", base + "/single.bkm", "--dest", base + "/out"}, 0);
     EXPECT_EQ(get(root + "/out/a"), get(src + "/a"));

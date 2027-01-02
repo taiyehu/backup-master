@@ -15,7 +15,7 @@ TEST_F(FileFixture, ScheduleRevisionAndAtomicSave) {
     config.encrypted = true;
     config.compression = CompressionAlgo::LZ77;
     config.filter.names = {"*.txt", "*.bin"};
-    config.filter.types = {EntryType::REGULAR, EntryType::DIRECTORY};
+    config.filter.types = {FilterFileType::REGULAR, FilterFileType::DIRECTORY};
     config.filter.minSize = 0;
     config.retention.maxCount = 3;
     ASSERT_NE(config.taskId, newTaskId());
@@ -46,6 +46,28 @@ TEST_F(FileFixture, ScheduleRevisionAndAtomicSave) {
     EXPECT_THROW(store.load(), Error);
     EXPECT_THROW(store.save({}, 2), Error);
 }
+TEST_F(FileFixture, PreserveUnsupportedTypesAndExpandLegacyLinks) {
+    ScheduleStore store(root);
+    ScheduleConfig c;
+    c.taskId = newTaskId();
+    c.name = c.namePrefix = "旧任务";
+    c.intervalSeconds = 100;
+    c.filter.types = {FilterFileType::PIPE};
+    auto path = root + "/schedules.ini";
+    put(path, "[schedules]\nrevision=1\ncount=1\ntask0=" + serializeConfig(c) + "\n");
+    auto old = store.load().configs.at(0);
+    EXPECT_FALSE(old.enabled);
+    EXPECT_THROW(FilterEngine::validate(old.filter), Error);
+    c.taskId = newTaskId();
+    c.name = "另一个任务";
+    c.filter.types = {FilterFileType::LEGACY_LINK};
+    ASSERT_EQ(store.save({old, c}, 1), 2u);
+    auto both = store.load().configs;
+    EXPECT_EQ(both.at(0).filter.types, old.filter.types);
+    EXPECT_TRUE(both.at(1).enabled);
+    EXPECT_EQ(both.at(1).filter.types, (std::vector<FilterFileType>{FilterFileType::SYMLINK, FilterFileType::JUNCTION}));
+}
+
 TEST_F(FileFixture, ScheduleNamesAndLegacyMigration) {
     ScheduleStore store(root);
     ScheduleConfig task;

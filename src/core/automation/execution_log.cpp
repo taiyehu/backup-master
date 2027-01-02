@@ -80,7 +80,7 @@ ExecutionRecord runAutomatic(const ScheduleConfig& c, std::string_view password,
         auto saved = backups.backup(options, progress, token ? *token : cancel);
         result.archive = saved.archivePath;
         result.identity = saved.identity;
-        result.message = "备份成功";
+        result.message = saved.warnings.empty() ? "备份成功" : "备份成功，警告：" + saved.warnings;
     } catch (const Error& error) {
         result.code = error.code();
         result.message = result.code == ErrorCode::BUSY ? "任务忙碌，跳过本次" : error.what();

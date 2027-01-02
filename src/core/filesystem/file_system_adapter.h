@@ -21,6 +21,7 @@ struct FileInfo {
     EntryType type{};
     FileId id{};
     uint64_t size{};
+    DWORD linkCount{};
     bool directoryLink{};
     bool junction{};
     std::string linkTarget;

@@ -53,7 +53,7 @@ std::string dateText(int64_t ticks) {
 
 Fields fields(const FilterCriteria& f) {
     Fields out;
-    const char* types[]{"", "file", "dir", "symlink", "hardlink", "pipe", "device", "socket"};
+    const char* types[]{"", "file", "dir", "symlink", "hardlink", "pipe", "device", "socket", "junction", "symlink"};
     for (auto& value : f.paths) out.emplace_back("include-path", value);
     for (auto& value : f.excludedPaths) out.emplace_back("exclude-path", value);
     for (auto& value : f.names) out.emplace_back("name", value);
@@ -209,6 +209,13 @@ static int32_t listTasks(std::optional<bool> realtime, bm_schedule_list_result**
             auto it = std::find_if(records.begin(), records.end(), [&](auto& r) { return r.taskId == c.taskId && (r.started || r.code != ErrorCode::OK || !r.archive.empty()); });
             codes.push_back(it == records.end() ? -1 : int(it->code));
             status.push_back(it == records.end() ? "" : it->message);
+            if (!c.enabled) {
+                try { FilterEngine::validate(c.filter); }
+                catch (const Error& e) {
+                    status.back() = std::string("请修复筛选条件：") + e.what();
+                    codes.back() = int(e.code());
+                }
+            }
             bytes += c.taskId.size() + c.name.size() + c.sourceRoot.size() + c.archiveDir.size() +
                      c.namePrefix.size() + status.back().size() + 6;
             filters.push_back(fields(c.filter));

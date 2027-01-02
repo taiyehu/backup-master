@@ -128,6 +128,17 @@ void decodeLink(const unsigned char* data, size_t bytes, const Path& path, FileI
     }
     std::wstring target(length / sizeof(wchar_t), L'\0');
     std::memcpy(target.data(), data + offset, length);
+    if (info.junction) {
+        // 卷挂载点也使用 MOUNT_POINT，必须检查实际替代名，不能信任显示名。
+        if ((fields[0] | fields[1]) % 2 || base + fields[0] + fields[1] > bytes)
+            throw Error(ErrorCode::IO, "目录联接记录无效", path);
+        std::wstring actual(fields[1] / 2, 0);
+        std::memcpy(actual.data(), data + base + fields[0], fields[1]);
+        if (!info.directoryLink || actual.rfind(L"\\??\\", 0) != 0 || actual.size() < 7 ||
+            !iswalpha(actual[4]) || actual[5] != L':' || actual[6] != L'\\')
+            throw Error(ErrorCode::UNSUPPORTED, "不支持卷挂载点或非盘符目录联接", path);
+        target = actual.substr(4);
+    }
     info.linkTarget = utf8(target, path);
 }
 
@@ -136,6 +147,7 @@ FileInfo FileSystemAdapter::fileInfo(const Path& path) const {
                            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, OPEN_EXISTING);
     const auto raw = describe(handle.get(), path);
     FileInfo info;
+    info.linkCount = raw.nNumberOfLinks;
     info.id = {raw.dwVolumeSerialNumber, (uint64_t(raw.nFileIndexHigh) << 32) | raw.nFileIndexLow};
     const bool directory = (raw.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
     if (raw.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) {

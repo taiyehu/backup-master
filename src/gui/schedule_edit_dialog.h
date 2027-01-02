@@ -143,7 +143,7 @@ public:
         for (auto box : {compression, policy}) processing->addWidget(box);
         processing->addWidget(select);
         options->addRow("处理选项", processing);
-        auto filters = new FilterDialog(this);
+        auto filters = new FilterDialog(this, source);
         connect(select, &QPushButton::clicked, this, [filters] {
             TaskOptions old;
             filters->collect(old);
@@ -215,7 +215,10 @@ public:
             input.directory = directory->text().toUtf8();
             input.name = name->text().trimmed().toUtf8();
             input.options.password = password->text().toUtf8();
-            if (select->isEnabled()) filters->collect(input.options);
+            if (select->isEnabled() && !filters->collect(input.options)) {
+                QMessageBox::warning(this, "筛选条件", "请在高级设置中重新设置筛选条件。");
+                return;
+            }
             input.bind();
             auto& c = input.config;
             c.enabled = enabled->isChecked();

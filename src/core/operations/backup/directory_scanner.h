@@ -9,12 +9,15 @@ namespace bm {
 struct ScannedEntry {
     std::string diskPath;
     ArchiveEntry entry;
+    FileId id{};
+    DWORD linkCount{};
 };
 
 class DirectoryScanner {
 public:
     std::vector<ScannedEntry> scan(const std::string& sourceRoot, const CancelToken& cancel,
-                                   ProgressReporter& progress) const;
+                                   ProgressReporter& progress,
+                                   const std::vector<std::string>& excludedPaths = {}) const;
 
 private:
     FileSystemAdapter fs;

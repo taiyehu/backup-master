@@ -4,6 +4,7 @@
 #include "core/filesystem/metadata_service.h"
 #include <filesystem>
 #include <atomic>
+#include <map>
 
 namespace bm {
 namespace {
@@ -94,16 +95,22 @@ BackupResult BackupService::backup(const BackupOptions& input, ProgressReporter&
     std::vector<ScannedEntry> entries;
     entries.push_back({options.sourceRoot, std::move(subject)});
     if (directory) {
-        auto scanned = scanner.scan(options.sourceRoot, cancel, progress);
+        auto scanned = scanner.scan(options.sourceRoot, cancel, progress, options.filter.excludedPaths);
         if (!scanned.empty() || !options.filter.empty()) {
             auto selection = FilterEngine{}.apply(scanned, options.filter, options.sourceRoot, cancel);
             entries.reserve(1 + selection.indices.size());
+            std::map<FileId, std::string> originals;
             for (auto i : selection.indices) {
                 auto& entry = scanned[i].entry;
                 entry.path = name + "/" + entry.path;
-                if (entry.type == EntryType::HARDLINK) {
-                    entry.linkTarget = name + "/" + *entry.linkTarget;
-                    entry.dataLen = entry.linkTarget->size();
+                if (entry.type == EntryType::REGULAR && scanned[i].linkCount > 1) {
+                    auto [first, inserted] = originals.try_emplace(scanned[i].id, entry.path);
+                    if (!inserted) {
+                        entry.type = EntryType::HARDLINK;
+                        entry.metadata.reset();
+                        entry.linkTarget = first->second;
+                        entry.dataLen = entry.linkTarget->size();
+                    }
                 }
                 entries.push_back(std::move(scanned[i]));
             }
@@ -111,15 +118,23 @@ BackupResult BackupService::backup(const BackupOptions& input, ProgressReporter&
     } else {
         progress.report(Phase::SCAN, 0, 0, name, true);
     }
+    std::string warnings;
     for (const auto& item : entries) {
         cancel.check();
+        if (item.entry.metadata) {
+            auto reason = MetadataService(disk).backupWarning(item.diskPath, item.entry.metadata->attributes);
+            if (!reason.empty()) warnings += item.entry.path + "：" + reason + "\n";
+        }
         if (!SpecialFileHandler::isSupported(item.entry.type)) {
             throw Error(ErrorCode::UNSUPPORTED, "不支持备份此类型", item.diskPath);
         }
     }
 
     if (options.shouldStore && !options.shouldStore(entries)) return {};
-    return storage->save(options, entries, progress, cancel);
+    if (!warnings.empty() && options.reportWarnings) options.reportWarnings(warnings);
+    auto result = storage->save(options, entries, progress, cancel);
+    result.warnings = std::move(warnings);
+    return result;
 }
 
 FileHandle ArchiveStorage::prepare(BackupOptions& options, const FileInfo& info) const {

@@ -37,6 +37,41 @@ TEST_F(FileFixture, GuiRoundTripProgressAndCancel) {
     char name[] = "gui-test";
     char* argv[]{name, nullptr};
     QApplication app(argc, argv);
+    {
+        FilterDialog dialog(nullptr);
+        dialog.load({{"type","junction"}, {"include-path","a;b"}, {"after","2026-01-01T10:00:00"},
+                     {"owner","@current"}, {"min-size","2"}});
+        EXPECT_EQ(dialog.findChild<QCheckBox*>("pipe"), nullptr);
+        ASSERT_TRUE(dialog.findChild<QCheckBox*>("junction")->isChecked());
+        dialog.findChild<QComboBox*>("min-size-unit")->setCurrentIndex(2);
+        TaskOptions values;
+        ASSERT_TRUE(dialog.collect(values));
+        auto contains = [&](QByteArray key, QByteArray value) {
+            return std::find(values.filters.begin(), values.filters.end(), std::make_pair(key, value)) != values.filters.end();
+        };
+        EXPECT_TRUE(contains("after", "2026-01-01T10:00:00"));
+        EXPECT_TRUE(contains("owner", "@current"));
+        EXPECT_TRUE(contains("min-size", "2097152"));
+        EXPECT_TRUE(contains("include-path", "a;b"));
+        dialog.findChild<QLineEdit*>("min-size-value")->setText("18446744073709551615");
+        TaskOptions invalid;
+        EXPECT_FALSE(dialog.collect(invalid));
+        dialog.load({{"name","a;b*"}, {"owner","S-1-0-0"}, {"owner","@current"}});
+        values.filters.clear();
+        ASSERT_TRUE(dialog.collect(values));
+        EXPECT_TRUE(contains("name", "a;b*"));
+        EXPECT_TRUE(contains("owner", "@current"));
+        EXPECT_TRUE(contains("owner", "S-1-0-0"));
+        dialog.load({{"type","pipe"}});
+        TaskOptions legacy;
+        EXPECT_FALSE(dialog.collect(legacy));
+        ASSERT_EQ(legacy.filters.size(), 1u);
+        EXPECT_EQ(legacy.filters.front().second, "pipe");
+        dialog.load({});
+        TaskOptions empty;
+        EXPECT_TRUE(dialog.collect(empty));
+        EXPECT_TRUE(empty.filters.empty());
+    }
     LoginStartup login(QString::fromStdString(root) + "/login.ini");
     ASSERT_FALSE(login.enabled());
     ASSERT_TRUE(login.setEnabled(true));

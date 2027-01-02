@@ -283,6 +283,7 @@ void BackupScheduler::setEnabled(const std::string& id, bool enabled, uint64_t e
     if (snapshot.revision != expected) throw Error(ErrorCode::CONFLICT, "配置已变化，请刷新后重试");
     auto it = findTask(snapshot.configs, id);
     if (it == snapshot.configs.end()) throw Error(ErrorCode::NOT_FOUND, "任务不存在");
+    if (enabled) FilterEngine::validate(it->filter);
     if (enabled && it->encrypted && !secrets.count(id)) credentials.read(*it);
     it->enabled = enabled;
     store.save(snapshot.configs, expected);

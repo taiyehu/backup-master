@@ -14,6 +14,8 @@ TEST_F(FileFixture, MetadataRoundTrip) {
     fs.createDirectory(src + "/sub");
     put(src + "/sub/data", "abc");
     MetadataService metadata(fs);
+    auto path = std::filesystem::u8path(src + "/sub/data");
+    ASSERT_TRUE(SetFileAttributesW(path.c_str(), FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM));
     auto original = metadata.readMetadata(src + "/sub/data");
     ASSERT_FALSE(original.ownerSid.empty());
     ASSERT_FALSE(original.dacl.empty());
@@ -26,11 +28,37 @@ TEST_F(FileFixture, MetadataRoundTrip) {
     dest += "/src";
     EXPECT_EQ(metadata.readMetadata(dest).lastWriteTime, metadata.readMetadata(src).lastWriteTime);
     auto restored = metadata.readMetadata(dest + "/sub/data");
+    EXPECT_EQ(restored.attributes, original.attributes);
+    auto protection = [](Metadata& record) {
+        SECURITY_DESCRIPTOR_CONTROL control{};
+        DWORD revision{};
+        EXPECT_TRUE(GetSecurityDescriptorControl(record.dacl.data(), &control, &revision));
+        return control & (SE_DACL_PROTECTED | SE_DACL_AUTO_INHERITED);
+    };
+    EXPECT_EQ(protection(original), protection(restored));
     EXPECT_EQ(restored.creationTime, original.creationTime);
     EXPECT_EQ(restored.lastWriteTime, original.lastWriteTime);
     EXPECT_EQ(restored.ownerSid, original.ownerSid);
     EXPECT_EQ(restored.groupSid, original.groupSid);
     EXPECT_EQ(metadata.readMetadata(dest + "/sub").lastWriteTime, directory.lastWriteTime);
+}
+
+TEST_F(FileFixture, ProtectedAclAndSpecialAttributes) {
+    MetadataService metadata(fs);
+    auto path = root + "/file";
+    put(path, "payload");
+    auto m = metadata.readMetadata(path);
+    ASSERT_TRUE(SetSecurityDescriptorControl(m.dacl.data(), SE_DACL_PROTECTED, SE_DACL_PROTECTED));
+    EXPECT_TRUE(metadata.restoreMetadata(path, m, MetadataMode::REQUIRE_ALL).empty());
+    auto actual = metadata.readMetadata(path);
+    SECURITY_DESCRIPTOR_CONTROL control{};
+    DWORD revision{};
+    ASSERT_TRUE(GetSecurityDescriptorControl(actual.dacl.data(), &control, &revision));
+    EXPECT_TRUE(control & SE_DACL_PROTECTED);
+    EXPECT_THROW(metadata.backupWarning(path, FILE_ATTRIBUTE_ENCRYPTED), Error);
+    EXPECT_FALSE(metadata.backupWarning(path, FILE_ATTRIBUTE_COMPRESSED).empty());
+    EXPECT_FALSE(metadata.backupWarning(path, FILE_ATTRIBUTE_SPARSE_FILE).empty());
+    EXPECT_THROW(metadata.readMetadata(root + "/missing"), Error);
 }
 
 TEST_F(FileFixture, MetadataModesAndRollback) {

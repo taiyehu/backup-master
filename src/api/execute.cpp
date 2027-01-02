@@ -43,6 +43,10 @@ void exportReport(const RollbackReport& report, bm_restore_result* result,
 } // namespace
 } // namespace bm::api
 
+const char* __cdecl bm_supported_file_types(void) {
+    return "file|dir|symlink|hardlink|junction";
+}
+
 int32_t __cdecl bm_backup_execute(const bm_backup_options* options, bm_backup_result* result,
         bm_progress_fn callback, void* userData, bm_cancel_t cancel, bm_error* error) {
     using namespace bm;
@@ -76,11 +80,19 @@ int32_t __cdecl bm_backup_execute(const bm_backup_options* options, bm_backup_re
         }
         input.filter = parseFilters(readField<const bm_filter*>(options, offsetof(bm_backup_options, filters), nullptr),
                                     readField<uint32_t>(options, offsetof(bm_backup_options, filter_count), 0));
+        ResultBlock warnings(nullptr, &bm_free);
+        if (hasField(result, offsetof(bm_backup_result, warnings), sizeof(char*))) {
+            input.reportWarnings = [&](const std::string& text) {
+                warnings = allocateResult(text.size() + 1);
+                std::memcpy(warnings.get(), text.c_str(), text.size() + 1);
+            };
+        }
         auto saved = CoreRuntime::instance().backups.backup(input, progress, cancel ? cancel->token : local);
         if (wantsPath) {
             appendUtf8(static_cast<char*>(block.get()), capacity, saved.archivePath);
             result->archive_path = static_cast<char*>(block.release());
         }
+        writeField(result, offsetof(bm_backup_result, warnings), static_cast<char*>(warnings.release()));
         writeField(result, offsetof(bm_backup_result, entry_count), saved.entryCount);
         writeField(result, offsetof(bm_backup_result, data_bytes), saved.dataBytes);
     });

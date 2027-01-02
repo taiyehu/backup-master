@@ -30,6 +30,7 @@ class RestoreService {
 class BackupService
 class MetadataService {
  +readMetadata(path)
+ +backupWarning(path, attributes)
  +restoreMetadata(path, record, mode)
 }
 class FileSystemAdapter {
@@ -53,6 +54,7 @@ class RestoreGuard {
 }
 BackupService --> DirectoryScanner
 BackupService ..> FileSystemAdapter
+BackupService ..> MetadataService
 DirectoryScanner ..> FileSystemAdapter
 DirectoryScanner ..> MetadataService
 MetadataService --> "1" FileSystemAdapter
