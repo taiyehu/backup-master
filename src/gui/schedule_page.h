@@ -19,6 +19,8 @@ inline QString result(int code) {
 }
 
 inline QString state(const bm_schedule_config& task) {
+    if (!task.enabled && QString::fromUtf8(task.last_status).startsWith("请修复筛选条件"))
+        return "未启动（请修复筛选）";
     return task.running ? "备份中" : task.enabled && !task.credential_error ? "已启动" : "未启动";
 }
 

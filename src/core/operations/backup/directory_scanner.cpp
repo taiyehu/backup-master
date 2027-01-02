@@ -1,12 +1,12 @@
 #include "directory_scanner.h"
 #include "core/filesystem/metadata_service.h"
-#include <map>
 
 namespace bm {
 
 std::vector<ScannedEntry> DirectoryScanner::scan(const std::string& sourceRoot,
                                                  const CancelToken& cancel,
-                                                 ProgressReporter& progress) const {
+                                                 ProgressReporter& progress,
+                                                 const std::function<bool(const std::string&)>& isExcluded) const {
     cancel.check();
     progress.report(Phase::SCAN, 0, 0, {});
     cancel.check();
@@ -15,7 +15,6 @@ std::vector<ScannedEntry> DirectoryScanner::scan(const std::string& sourceRoot,
     }
 
     std::vector<ScannedEntry> result;
-    std::map<FileId, std::string> originals;
     std::vector<std::string> pending;
     const auto prefix = sourceRoot + (sourceRoot.find_last_of("/\\") == sourceRoot.size() - 1
                                       ? "" : "/");
@@ -33,6 +32,7 @@ std::vector<ScannedEntry> DirectoryScanner::scan(const std::string& sourceRoot,
         ArchiveEntry entry;
         entry.path = std::move(pending.back());
         pending.pop_back();
+        if (isExcluded && isExcluded(entry.path)) continue;
         auto diskPath = prefix + entry.path;
         progress.report(Phase::SCAN, 0, 0, entry.path);
         cancel.check();
@@ -45,13 +45,7 @@ std::vector<ScannedEntry> DirectoryScanner::scan(const std::string& sourceRoot,
         case EntryType::REGULAR: {
             // 仅验证可读性。内容由归档写入阶段使用稳定句柄读取。
             fs.openRead(diskPath);
-            auto [first, inserted] = originals.try_emplace(info.id, entry.path);
-            if (inserted) {
-                entry.dataLen = info.size;
-            } else {
-                entry.type = EntryType::HARDLINK;
-                entry.linkTarget = first->second;
-            }
+            entry.dataLen = info.size;
             break;
         }
         case EntryType::SYMLINK:
@@ -65,10 +59,8 @@ std::vector<ScannedEntry> DirectoryScanner::scan(const std::string& sourceRoot,
         if (entry.linkTarget) {
             entry.dataLen = entry.linkTarget->size();
         }
-        if (entry.type != EntryType::HARDLINK) {
-            entry.metadata = MetadataService(fs).readMetadata(diskPath);
-        }
-        result.push_back({std::move(diskPath), std::move(entry)});
+        entry.metadata = MetadataService(fs).readMetadata(diskPath);
+        result.push_back({std::move(diskPath), std::move(entry), info.id, info.linkCount});
     }
     cancel.check();
     progress.report(Phase::SCAN, 0, 0, {}, true);

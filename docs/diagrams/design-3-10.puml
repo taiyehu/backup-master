@@ -22,7 +22,7 @@ skinparam classBorderColor black
 hide empty members
 skinparam linetype spline
 class DirectoryScanner {
- +scan(sourceRoot, cancel, progress)
+ +scan(sourceRoot, cancel, progress, isExcluded)
 }
 class RestoreService {
  +restore(options, progress, cancel)
@@ -30,6 +30,7 @@ class RestoreService {
 class BackupService
 class MetadataService {
  +readMetadata(path)
+ +backupWarning(path, attributes)
  +restoreMetadata(path, record, mode)
 }
 class FileSystemAdapter {
@@ -53,6 +54,7 @@ class RestoreGuard {
 }
 BackupService --> DirectoryScanner
 BackupService ..> FileSystemAdapter
+BackupService ..> MetadataService
 DirectoryScanner ..> FileSystemAdapter
 DirectoryScanner ..> MetadataService
 MetadataService --> "1" FileSystemAdapter

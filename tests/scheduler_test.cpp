@@ -32,6 +32,7 @@ TEST_F(FileFixture, SchedulerBusySecretStop) {
     fs.createDirectory(c.sourceRoot);
     fs.createDirectory(c.archiveDir);
     put(c.sourceRoot + "/a", "data");
+    put(c.sourceRoot + "/a:Zone.Identifier", "zone");
     auto id = scheduler.addSchedule(c, 0);
     scheduler.start();
     scheduler.start();
@@ -52,6 +53,7 @@ TEST_F(FileFixture, SchedulerBusySecretStop) {
     }
     ASSERT_TRUE(waitCode(ErrorCode::OK));
     scheduler.stop();
+    EXPECT_NE(log.queryRecent().front().message.find("ADS"), std::string::npos);
     EXPECT_FALSE(fs.enumerate(c.archiveDir).empty());
     ProgressReporter progress;
     CancelToken cancel;

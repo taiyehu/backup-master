@@ -65,7 +65,7 @@ void migrateNames(std::vector<ScheduleConfig>& configs) {
     }
 }
 
-void checkFields(const ScheduleConfig& c, bool realtime) {
+void checkFields(const ScheduleConfig& c, bool realtime, bool stored = false) {
     if ((!realtime && (c.name.empty() || c.firstRun < 0 || c.firstRun > 253402300799LL ||
                       !c.intervalSeconds)) || c.namePrefix.empty() || c.namePrefix.find('/') != c.namePrefix.npos ||
         c.compression > CompressionAlgo::LZ77 || c.overwrite > OverwritePolicy::FAIL ||
@@ -77,7 +77,13 @@ void checkFields(const ScheduleConfig& c, bool realtime) {
     } catch (const Error&) {
         throw Error(ErrorCode::INVALID_ARG, "归档前缀无效");
     }
-    FilterEngine::validate(c.filter);
+    auto filter = c.filter;
+    if (stored) {
+        filter.types.clear();
+        for (auto& user : filter.users) PathValidator::decode(user);
+        filter.users.clear();
+    }
+    FilterEngine::validate(filter);
 }
 
 void require(bool valid) {
@@ -112,8 +118,8 @@ ScheduleConfig parseConfig(const std::string& line) {
     require(bool(in >> types) && types <= line.size());
     for (size_t i = 0; i < types; ++i) {
         int type{};
-        require(bool(in >> type) && type >= 1 && type <= 7);
-        f.types.push_back(EntryType(type));
+        require(bool(in >> type) && type >= 1 && type <= 9);
+        f.types.push_back(FilterFileType(type));
     }
     auto opt = [&](auto& field) {
         bool present{};
@@ -127,12 +133,29 @@ ScheduleConfig parseConfig(const std::string& line) {
     if (in.peek() != EOF) {
         require(bool(in >> c.singleFile >> std::quoted(c.credential)));
         require(c.credential.empty() || (c.encrypted && validId(c.credential)));
-        if (in.peek() != EOF) require(bool(in >> c.realtime) && c.realtime);
+        if (in.peek() != EOF) {
+            require(bool(in >> c.realtime));
+            if (in.peek() != EOF) {
+                std::string tag;
+                require(bool(in >> tag) && tag == "exclude-name");
+                list(f.excludedNames);
+                require(!f.excludedNames.empty());
+            }
+        }
         require(in.peek() == EOF && serializeConfig(c) == line);
     } else {
         require(serializeConfig(c) == line + " 0 \"\"");
     }
-    checkFields(c, false);
+    if (std::find(f.types.begin(), f.types.end(), FilterFileType::LEGACY_LINK) != f.types.end()) {
+        std::replace(f.types.begin(), f.types.end(), FilterFileType::LEGACY_LINK, FilterFileType::SYMLINK);
+        f.types.push_back(FilterFileType::JUNCTION);
+    }
+    checkFields(c, false, true);
+    try {
+        FilterEngine::validate(f);
+    } catch (const Error&) {
+        c.enabled = false;
+    }
     return c;
 }
 } // namespace
@@ -188,7 +211,12 @@ std::string serializeConfig(const ScheduleConfig& c) {
     opt(f.after);
     opt(f.before);
     out << ' ' << c.singleFile << ' ' << std::quoted(c.credential);
-    if (c.realtime) out << " 1";
+    // 没有扩展时保留原有字节表示，避免改变旧任务的实时基线摘要。
+    if (c.realtime || !f.excludedNames.empty()) out << ' ' << c.realtime;
+    if (!f.excludedNames.empty()) {
+        out << " exclude-name " << f.excludedNames.size();
+        for (const auto& name : f.excludedNames) out << ' ' << std::quoted(name);
+    }
     auto text = out.str();
     if (text.find_first_of("\r\n") != text.npos || text.find('\0') != text.npos) {
         throw Error(ErrorCode::INVALID_ARG, "任务参数含非法字符");
@@ -247,7 +275,7 @@ uint64_t ScheduleStore::save(const std::vector<ScheduleConfig>& configs, uint64_
         if (!names.insert(normalizeName(c.name)).second)
             throw Error(ErrorCode::CONFLICT, "已存在同名任务，请使用其他名称");
         c.namePrefix = c.name;
-        checkFields(c, false);
+        checkFields(c, false, !c.enabled);
         require(validId(c.taskId) && ids.insert(c.taskId).second);
         out << "task" << i << '=' << serializeConfig(c) << '\n';
     }

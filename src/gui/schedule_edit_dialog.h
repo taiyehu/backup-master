@@ -137,18 +137,9 @@ public:
         compression->addItems({"无压缩", "RLE", "Huffman", "LZ77"});
         auto policy = new QComboBox;
         policy->addItems({"唯一命名", "覆盖", "冲突报错"});
-        auto select = new QPushButton("筛选…");
-        select->setObjectName("scheduleFilter");
-        auto processing = new QHBoxLayout;
-        for (auto box : {compression, policy}) processing->addWidget(box);
-        processing->addWidget(select);
-        options->addRow("处理选项", processing);
-        auto filters = new FilterDialog(this);
-        connect(select, &QPushButton::clicked, this, [filters] {
-            TaskOptions old;
-            filters->collect(old);
-            if (filters->exec() != Accepted) filters->load(old.filters);
-        });
+        options->addRow("压缩算法", compression);
+        options->addRow("同名文件", policy);
+        auto filters = new FilterRow(options, source, "scheduleFilter");
         auto encrypted = new QCheckBox("加密归档");
         auto password = passwordBox("scheduleSecret", task && task->encrypted ? "留空沿用原密码" : "输入密码");
         auto confirm = passwordBox("scheduleConfirm", "再次输入密码");
@@ -169,7 +160,6 @@ public:
         advanced->hide();
         connect(source, &QLineEdit::textChanged, this, [=](QString path) {
             QFileInfo info(path);
-            select->setEnabled(!info.isFile());
             if (!task && !name->isModified()) name->setText(info.fileName());
         });
         if (task) {
@@ -182,8 +172,8 @@ public:
             TaskOptions old;
             for (uint32_t i = 0; i < task->filter_count; ++i)
                 old.filters.emplace_back(task->filters[i].key, task->filters[i].value);
-            filters->load(old.filters);
-            toggle->setChecked(task->credential_error);
+            filters->load(old);
+            toggle->setChecked(task->credential_error || task->filter_count);
         }
 
         auto message = new QLabel;
@@ -215,7 +205,7 @@ public:
             input.directory = directory->text().toUtf8();
             input.name = name->text().trimmed().toUtf8();
             input.options.password = password->text().toUtf8();
-            if (select->isEnabled()) filters->collect(input.options);
+            filters->collect(input.options);
             input.bind();
             auto& c = input.config;
             c.enabled = enabled->isChecked();

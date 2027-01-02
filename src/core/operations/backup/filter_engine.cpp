@@ -43,18 +43,47 @@ bool glob(std::wstring_view text, std::wstring_view pattern) {
     return j == pattern.size();
 }
 
+bool matchesName(const std::wstring& name, const std::vector<std::string>& patterns) {
+    return std::any_of(patterns.begin(), patterns.end(), [&](const auto& pattern) {
+        return glob(name, PathValidator::decode(pattern));
+    });
+}
+
 std::wstring accountSid(const std::string& user) {
+    if (user == "@current") {
+        HANDLE token{};
+        if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token))
+            throw Error(ErrorCode::IO, "无法读取当前用户");
+        FileHandle handle(token);
+        DWORD bytes{};
+        GetTokenInformation(token, TokenUser, nullptr, 0, &bytes);
+        std::vector<uint8_t> data(bytes);
+        LPWSTR text{};
+        if (!GetTokenInformation(token, TokenUser, data.data(), bytes, &bytes) ||
+            !ConvertSidToStringSidW(reinterpret_cast<TOKEN_USER*>(data.data())->User.Sid, &text))
+            throw Error(ErrorCode::IO, "无法读取当前用户 SID");
+        std::unique_ptr<void, decltype(&LocalFree)> owner(text, LocalFree);
+        return text;
+    }
     auto name = PathValidator::decode(user);
-    if (name.rfind(L"S-", 0) == 0) return name;
+    if (name.rfind(L"S-", 0) == 0) {
+        PSID sid{};
+        if (!ConvertStringSidToSidW(name.c_str(), &sid)) throw Error(ErrorCode::INVALID_ARG, "SID 无效");
+        std::unique_ptr<void, decltype(&LocalFree)> memory(sid, LocalFree);
+        LPWSTR canonical{};
+        if (!ConvertSidToStringSidW(sid, &canonical)) throw Error(ErrorCode::INVALID_ARG, "SID 无效");
+        std::unique_ptr<void, decltype(&LocalFree)> owner(canonical, LocalFree);
+        return canonical;
+    }
     DWORD bytes{}, chars{};
     SID_NAME_USE use{};
     LookupAccountNameW(nullptr, name.c_str(), nullptr, &bytes, nullptr, &chars, &use);
-    if (!bytes) return {};
+    if (!bytes) throw Error(ErrorCode::INVALID_ARG, "找不到 Windows 账户");
     std::vector<uint8_t> sid(bytes);
     std::wstring domain(chars, 0);
     LPWSTR text{};
     if (!LookupAccountNameW(nullptr, name.c_str(), sid.data(), &bytes, domain.data(), &chars, &use) ||
-        !ConvertSidToStringSidW(sid.data(), &text)) return {};
+        !ConvertSidToStringSidW(sid.data(), &text)) throw Error(ErrorCode::INVALID_ARG, "无法解析 Windows 账户");
     std::unique_ptr<void, decltype(&LocalFree)> owner(text, LocalFree);
     return text;
 }
@@ -65,30 +94,46 @@ void FilterEngine::validate(const FilterCriteria& c) {
         (c.after && c.before && *c.after > *c.before)) {
         throw Error(ErrorCode::INVALID_ARG, "筛选区间起点不能大于终点");
     }
+    for (auto type : c.types) {
+        if (type >= FilterFileType::PIPE && type <= FilterFileType::SOCKET)
+            throw Error(ErrorCode::UNSUPPORTED, "不支持旧文件类型，请编辑筛选条件");
+    }
+    for (auto& user : c.users) accountSid(user);
     try {
         for (auto paths : {&c.paths, &c.excludedPaths}) {
             for (auto& p : *paths) PathValidator::validateRelativePath(p);
         }
-        for (auto& name : c.names) PathValidator::decode(name);
-        for (auto& user : c.users) PathValidator::decode(user);
+        for (auto patterns : {&c.names, &c.excludedNames})
+            for (auto& name : *patterns) PathValidator::decode(name);
     } catch (const Error&) {
         throw Error(ErrorCode::INVALID_ARG, "筛选路径、名称或属主无效");
     }
 }
 
 bool FilterEngine::isExplicitlyExcluded(const std::string& path, const FilterCriteria& c) {
-    return underAny(path, c.excludedPaths);
+    if (!c.excludedPaths.empty() && underAny(path, c.excludedPaths)) return true;
+    if (c.excludedNames.empty()) return false;
+    // 对已扫描的条目也执行祖先排除，避免依赖补齐重新引入被排除的目录。
+    for (const auto& part : fs::u8path(path))
+        if (matchesName(part.wstring(), c.excludedNames)) return true;
+    return false;
 }
 
-bool FilterEngine::matches(const ArchiveEntry& e, const FilterCriteria& c) {
+bool FilterEngine::matches(const ScannedEntry& item, const FilterCriteria& c) {
+    const auto& e = item.entry;
     if (!c.paths.empty() && !underAny(e.path, c.paths)) return false;
-    if (!c.types.empty() && std::find(c.types.begin(), c.types.end(), e.type) == c.types.end()) return false;
-    if (!c.names.empty()) {
-        auto name = fs::u8path(e.path).filename().wstring();
-        if (std::none_of(c.names.begin(), c.names.end(), [&](auto& p) {
-            return glob(name, PathValidator::decode(p));
-        })) return false;
-    }
+    if (!c.types.empty() && std::none_of(c.types.begin(), c.types.end(), [&](auto type) {
+        switch (type) {
+        case FilterFileType::REGULAR: return e.type == EntryType::REGULAR;
+        case FilterFileType::HARDLINK: return e.type == EntryType::REGULAR && item.linkCount > 1;
+        case FilterFileType::DIRECTORY: return e.type == EntryType::DIRECTORY;
+        case FilterFileType::LEGACY_LINK: return e.type == EntryType::SYMLINK;
+        case FilterFileType::SYMLINK: return e.type == EntryType::SYMLINK && !e.junction;
+        case FilterFileType::JUNCTION: return e.type == EntryType::SYMLINK && e.junction;
+        default: return false;
+        }
+    })) return false;
+    if (!c.names.empty() && !matchesName(fs::u8path(e.path).filename().wstring(), c.names)) return false;
     if ((c.minSize || c.maxSize) && (e.type != EntryType::REGULAR ||
         (c.minSize && e.dataLen < *c.minSize) || (c.maxSize && e.dataLen > *c.maxSize))) return false;
     if ((c.after || c.before || !c.users.empty()) && !e.metadata) return false;
@@ -97,7 +142,7 @@ bool FilterEngine::matches(const ArchiveEntry& e, const FilterCriteria& c) {
     if (!c.users.empty()) {
         if (e.metadata->ownerSid.empty()) return false;
         auto owner = PathValidator::decode(e.metadata->ownerSid);
-        return std::any_of(c.users.begin(), c.users.end(), [&](auto& s) { return equal(owner, accountSid(s)); });
+        return std::any_of(c.users.begin(), c.users.end(), [&](auto& s) { return equal(owner, PathValidator::decode(s)); });
     }
     return true;
 }
@@ -154,12 +199,14 @@ void FilterEngine::resolveDependencies(const std::vector<ScannedEntry>& entries,
 FilterResult FilterEngine::apply(const std::vector<ScannedEntry>& entries, const FilterCriteria& criteria,
                                  const std::string& root, const CancelToken& cancel) const {
     validate(criteria);
+    auto resolved = criteria;
+    for (auto& user : resolved.users) user = fs::path(accountSid(user)).u8string();
     std::vector<bool> selected(entries.size()), excluded(entries.size());
     for (size_t i = 0; i < entries.size(); ++i) {
         cancel.check();
         auto& e = entries[i].entry;
         excluded[i] = isExplicitlyExcluded(e.path, criteria);
-        selected[i] = !excluded[i] && matches(e, criteria);
+        selected[i] = !excluded[i] && matches(entries[i], resolved);
     }
     resolveDependencies(entries, root, selected, excluded, cancel);
     FilterResult result;

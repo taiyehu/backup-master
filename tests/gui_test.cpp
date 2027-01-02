@@ -37,6 +37,128 @@ TEST_F(FileFixture, GuiRoundTripProgressAndCancel) {
     char name[] = "gui-test";
     char* argv[]{name, nullptr};
     QApplication app(argc, argv);
+    {
+        FilterDialog dialog(nullptr);
+        auto day = dialog.findChild<QDateEdit*>("after-date");
+        auto start = dialog.findChild<QTimeEdit*>("after-time");
+        auto end = dialog.findChild<QTimeEdit*>("before-time");
+        EXPECT_TRUE(day->calendarPopup());
+        EXPECT_FALSE(start->calendarPopup());
+        EXPECT_EQ(start->time(), QTime(0, 0));
+        EXPECT_EQ(end->time(), QTime(23, 59, 59));
+        EXPECT_FALSE(start->isEnabled());
+        dialog.findChild<QCheckBox*>("after")->click();
+        EXPECT_TRUE(start->isEnabled());
+        EXPECT_FALSE(end->isEnabled());
+        start->setTime(QTime(10, 30, 15));
+        TaskOptions one;
+        ASSERT_TRUE(dialog.collect(one));
+        ASSERT_EQ(one.filters.size(), 1u);
+        EXPECT_EQ(one.filters.front().second, QDateTime(day->date(), start->time()).toUTC()
+            .toString("yyyy-MM-dd'T'HH:mm:ss").toUtf8());
+        dialog.findChild<QCheckBox*>("before")->click();
+        end->setTime(QTime(10, 30, 14));
+        TaskOptions invalidTime;
+        EXPECT_FALSE(dialog.collect(invalidTime));
+        end->setTime(start->time());
+        TaskOptions same;
+        EXPECT_TRUE(dialog.collect(same));
+        auto help = dialog.findChild<QPushButton*>("patternHelp");
+        ASSERT_NE(help, nullptr);
+        EXPECT_EQ(help->text(), "?");
+        EXPECT_EQ(help->toolTip(), "查看路径与名称规则");
+        QTimer::singleShot(0, &dialog, [&] {
+            auto box = dialog.findChild<QMessageBox*>();
+            ASSERT_NE(box, nullptr);
+            EXPECT_TRUE(box->text().contains("报告?.pdf"));
+            EXPECT_TRUE(box->text().contains("排除始终优先"));
+            EXPECT_TRUE(box->text().contains("不支持正则表达式"));
+            box->accept();
+        });
+        help->click();
+        auto scroll = dialog.findChild<QScrollArea*>();
+        ASSERT_NE(scroll, nullptr);
+        EXPECT_FALSE(scroll->isAncestorOf(dialog.findChild<QDialogButtonBox*>()));
+        dialog.setAttribute(Qt::WA_DontShowOnScreen);
+        dialog.resize(610, 430);
+        dialog.show();
+        app.processEvents();
+        EXPECT_GT(scroll->widget()->height(), scroll->viewport()->height());
+        auto add = dialog.findChild<QPushButton*>("addRule");
+        auto rows = [&] { return dialog.findChildren<QLineEdit*>("ruleValue"); };
+        EXPECT_LT(add->mapTo(&dialog, QPoint()).y(), dialog.findChild<QCheckBox*>("file")->mapTo(&dialog, QPoint()).y());
+        dialog.load({{"include-path","docs"}, {"exclude-path","cache"}, {"name","*.txt"}, {"exclude-name","临时*"}});
+        app.processEvents();
+        ASSERT_EQ(rows().size(), 4);
+        TaskOptions original;
+        ASSERT_TRUE(dialog.collect(original));
+        ASSERT_EQ(original.filters.size(), 4u);
+        EXPECT_EQ(original.filters[0].first, "include-path");
+        EXPECT_EQ(original.filters[1].first, "exclude-path");
+        EXPECT_EQ(original.filters[2].first, "name");
+        EXPECT_EQ(original.filters[3].first, "exclude-name");
+        auto kind = dialog.findChild<QComboBox*>("ruleKind");
+        auto pick = dialog.findChild<QPushButton*>("ruleFile");
+        EXPECT_TRUE(pick->isVisible());
+        kind->setCurrentIndex(1);
+        EXPECT_FALSE(pick->isVisible());
+        EXPECT_EQ(rows().first()->text(), "docs");
+        dialog.findChild<QComboBox*>("ruleMode")->setCurrentIndex(1);
+        add->click();
+        app.processEvents();
+        ASSERT_EQ(rows().size(), 5);
+        EXPECT_EQ(dialog.focusWidget(), rows().last());
+        rows().last()->setText("   ");
+        dialog.findChildren<QPushButton*>("removeRule").at(2)->click();
+        TaskOptions rules;
+        ASSERT_TRUE(dialog.collect(rules));
+        ASSERT_EQ(rules.filters.size(), 3u);
+        EXPECT_EQ(rules.filters[0].first, "exclude-name");
+        EXPECT_EQ(rules.filters[0].second, "docs");
+        EXPECT_EQ(rules.filters[2].second, "临时*");
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        dialog.load({{"exclude-name","*.txt"}});
+        dialog.findChild<QPushButton*>("removeRule")->click();
+        EXPECT_EQ(dialog.findChild<QComboBox*>("ruleMode")->currentIndex(), 0);
+        EXPECT_EQ(dialog.findChild<QComboBox*>("ruleKind")->currentIndex(), 0);
+        ASSERT_EQ(rows().size(), 1);
+        TaskOptions cleared;
+        EXPECT_TRUE(dialog.collect(cleared));
+        EXPECT_TRUE(cleared.filters.empty());
+        dialog.hide();
+        dialog.load({{"type","junction"}, {"include-path","a;b"}, {"after","2026-01-01T10:00:00"},
+                     {"owner","@current"}, {"min-size","2"}});
+        EXPECT_EQ(dialog.findChild<QCheckBox*>("pipe"), nullptr);
+        ASSERT_TRUE(dialog.findChild<QCheckBox*>("junction")->isChecked());
+        dialog.findChild<QComboBox*>("min-size-unit")->setCurrentIndex(2);
+        TaskOptions values;
+        ASSERT_TRUE(dialog.collect(values));
+        auto contains = [&](QByteArray key, QByteArray value) {
+            return std::find(values.filters.begin(), values.filters.end(), std::make_pair(key, value)) != values.filters.end();
+        };
+        EXPECT_TRUE(contains("after", "2026-01-01T10:00:00"));
+        EXPECT_TRUE(contains("owner", "@current"));
+        EXPECT_TRUE(contains("min-size", "2097152"));
+        EXPECT_TRUE(contains("include-path", "a;b"));
+        dialog.findChild<QLineEdit*>("min-size-value")->setText("18446744073709551615");
+        TaskOptions invalid;
+        EXPECT_FALSE(dialog.collect(invalid));
+        dialog.load({{"name","a;b*"}, {"owner","S-1-0-0"}, {"owner","@current"}});
+        values.filters.clear();
+        ASSERT_TRUE(dialog.collect(values));
+        EXPECT_TRUE(contains("name", "a;b*"));
+        EXPECT_TRUE(contains("owner", "@current"));
+        EXPECT_TRUE(contains("owner", "S-1-0-0"));
+        dialog.load({{"type","pipe"}});
+        TaskOptions legacy;
+        EXPECT_FALSE(dialog.collect(legacy));
+        ASSERT_EQ(legacy.filters.size(), 1u);
+        EXPECT_EQ(legacy.filters.front().second, "pipe");
+        dialog.load({});
+        TaskOptions empty;
+        EXPECT_TRUE(dialog.collect(empty));
+        EXPECT_TRUE(empty.filters.empty());
+    }
     LoginStartup login(QString::fromStdString(root) + "/login.ini");
     ASSERT_FALSE(login.enabled());
     ASSERT_TRUE(login.setEnabled(true));
@@ -150,7 +272,43 @@ TEST_F(FileFixture, GuiRoundTripProgressAndCancel) {
     EXPECT_TRUE(result->toPlainText().contains("data"));
     nav->setCurrentRow(0);
     field("source")->setText(base + "/源");
+    auto enable = window.findChild<QCheckBox*>("backupFilterEnabled");
+    EXPECT_FALSE(enable->isChecked());
+    EXPECT_FALSE(button("backupFilter")->isEnabled());
+    enable->click();
     EXPECT_TRUE(button("backupFilter")->isEnabled());
+    auto configure = [&](const char* id, bool apply) {
+        QTimer::singleShot(0, &window, [&, apply] {
+            auto dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            ASSERT_NE(dialog, nullptr);
+            auto names = dialog->findChild<QLineEdit*>("ruleValue");
+            dialog->findChild<QComboBox*>("ruleKind")->setCurrentIndex(1);
+            if (!apply) EXPECT_EQ(names->text(), "data");
+            names->setText(apply ? "data" : "discard");
+            auto buttons = dialog->findChild<QDialogButtonBox*>();
+            for (auto action : buttons->buttons()) {
+                if (buttons->buttonRole(action) == (apply ? QDialogButtonBox::AcceptRole : QDialogButtonBox::RejectRole)) {
+                    action->click();
+                    return;
+                }
+            }
+            dialog->reject();
+            FAIL();
+        });
+        button(id)->click();
+    };
+    configure("backupFilter", true);
+    EXPECT_TRUE(window.findChild<QLabel*>("backupFilterSummary")->text().contains("1 类"));
+    configure("backupFilter", false);
+    field("source")->setText(base + "/源/data");
+    EXPECT_FALSE(enable->isEnabled());
+    EXPECT_FALSE(button("backupFilter")->isEnabled());
+    field("source")->setText(base + "/源");
+    enable->click();
+    EXPECT_FALSE(button("backupFilter")->isEnabled());
+    enable->click();
+    configure("backupFilter", false);
+    enable->click();
     field("output")->setText(base + "/a.bkm");
     button("backup")->click();
     EXPECT_FALSE(nav->isEnabled());
@@ -224,7 +382,13 @@ TEST_F(FileFixture, GuiRoundTripProgressAndCancel) {
     nav->setCurrentRow(2);
     ASSERT_TRUE(wait());
     QTimer::singleShot(0, &window, [&] {
+        field("scheduleRoot")->setText(base + "/源");
+        auto switcher = window.findChild<QCheckBox*>("scheduleFilterEnabled");
+        EXPECT_FALSE(switcher->isChecked());
+        switcher->click();
+        EXPECT_TRUE(button("scheduleFilter")->isEnabled());
         field("scheduleRoot")->setText(base + "/源/data");
+        EXPECT_FALSE(switcher->isEnabled());
         field("scheduleName")->setText("自动任务");
         auto date = window.findChild<QDateEdit*>("scheduleDate");
         auto time = window.findChild<QTimeEdit*>("scheduleTime");
@@ -288,6 +452,8 @@ TEST_F(FileFixture, GuiRoundTripProgressAndCancel) {
     QTimer::singleShot(0, &window, [&] {
         field("scheduleRoot")->setText(base + "/源");
         field("scheduleName")->setText("实时目录");
+        window.findChild<QCheckBox*>("scheduleFilterEnabled")->click();
+        configure("scheduleFilter", true);
         field("scheduleDir")->setText(base + "/out");
         EXPECT_FALSE(window.findChild<QDateEdit*>("scheduleDate")->isVisible());
         EXPECT_EQ(window.findChild<QSpinBox*>("interval3")->value(), 1);
@@ -359,6 +525,13 @@ TEST_F(FileFixture, GuiRoundTripProgressAndCancel) {
     EXPECT_FALSE(monitored->host_running);
     EXPECT_TRUE(monitored->items->enabled);
     EXPECT_EQ(monitored->items->max_count, 10u);
+    ASSERT_EQ(monitored->items->filter_count, 1u);
+    EXPECT_STREQ(monitored->items->filters[0].value, "data");
+    {
+        ScheduleEditDialog edit(&window, monitored->items, monitored->revision, true);
+        EXPECT_TRUE(edit.findChild<QCheckBox*>("scheduleFilterEnabled")->isChecked());
+        EXPECT_TRUE(edit.findChild<QPushButton*>("scheduleFilter")->isEnabled());
+    }
     put(src + "/later", "after close");
     Sleep(650);
     EXPECT_EQ(fs.enumerate(root + "/out").size(), 1u);

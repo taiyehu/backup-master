@@ -517,6 +517,61 @@ ARC-01 定义扫描所需的统一条目类型，可在 BASE-01 完成后提前�
 
 - M11-23～24 使用 VS 2019 v142、Qt 6.5.3，scripts/check.ps1 -Toolset v142 并行度 3，Debug 和 Release 各 99/99。Release GuiRoundTripProgressAndCancel 连续复跑 3 次通过。cmake --build build/verify-off --config Debug 和 ctest --test-dir build/verify-off -C Debug --output-on-failure -j 3 通过 97/97。scripts/package.ps1 独立启动和 32 MiB SHA-256 往返通过。部署包跨进程实测同长度临时文件替换触发备份，成功还原，停止后无新增版本。TC01～48 输入与实际输出一一对应，44 个相对链接及 20 张导出图检查通过。未进行长时间驻留压力测试或真实登录注销。M11 开发及自动化验收结束。
 
+## M11.1 Windows 平台适配
+
+依赖 M11，按编号分组实施。WIN-01～04 核对 TODO 文件类型、元数据和六维筛选，导出图表。05～11 验证五类对象、排除、链接和异常属性。12～15 比对元数据和失败路径。16～21 核对旧配置、结构大小和三个入口。22～24 运行双配置、关闭验证功能构建及部署往返，记录环境限制。保持 BKM v3，不进入 M12。
+
+| 编号 | 工作 | 状态 |
+| --- | --- | --- |
+| WIN-01 | NTFS 能力边界 | 完成 |
+| WIN-02 | 需求及用例 | 完成 |
+| WIN-03 | 设计契约 | 完成 |
+| WIN-04 | UML 与追踪 | 完成 |
+| WIN-05 | 独立筛选类型 | 完成 |
+| WIN-06 | 重解析点分类 | 完成 |
+| WIN-07 | 筛选后归并硬链接 | 完成 |
+| WIN-08 | 提前排除 | 完成 |
+| WIN-09 | 相对路径规范化 | 完成 |
+| WIN-10 | 账户与 SID | 完成 |
+| WIN-11 | 特殊属性和数据流 | 完成 |
+| WIN-12 | 元数据采集 | 完成 |
+| WIN-13 | DACL 保护 | 完成 |
+| WIN-14 | 时间和属性 | 完成 |
+| WIN-15 | 元数据往返 | 完成 |
+| WIN-16 | C 接口及能力查询 | 完成 |
+| WIN-17 | 旧任务保护 | 完成 |
+| WIN-18 | 共用筛选框 | 完成 |
+| WIN-19 | 本地时间、大小与账户 | 完成 |
+| WIN-20 | 命令行 | 完成 |
+| WIN-21 | 警告传递 | 完成 |
+| WIN-22 | 三入口专项测试 | 完成 |
+| WIN-23 | 回归与部署 | 完成 |
+| WIN-24 | 报告与使用说明 | 完成 |
+
+WIN-01～04 已核对 TODO、需求和设计，build-diagrams.ps1 --all 导出 20 张图。
+
+WIN-05～22 采用同一筛选和警告契约，核心、C 接口、GUI、CLI 和相应测试一并提交。首次编译修复旧配置保存分支的变量引用。首次 Debug 发现权限写入改变归档属性及继承位，修正写入顺序及自动继承请求后，原断言通过。scripts/check.ps1 -Toolset v142 双配置各 107 项通过。补充混合属主与分号名称后重新构建，Debug 和 Release 再次各通过 107 项。手工调用 compact.exe 压缩 128 KiB 样本，CLI 提示 NTFS 状态损失，严格还原 SHA-256 一致。
+
+WIN-23～24 最终复验通过。cmake --build 分别构建 v142 Debug、Release 和 verify-off Debug，ctest --test-dir 对应目录 -C 对应配置 --output-on-failure -j 3 依次通过 107/107、107/107、105/105，无跳过。scripts/package.ps1 独立启动及 32 MiB SHA-256 往返通过。复查并导出受影响的图，35 个文档相对链接有效，TC01～57 输入输出匹配。仅有 NTFS 卷，未实测其他卷、实际 EFS 和真实卷挂载点，EFS 按标志验证，挂载点按构造记录验证。未人工操作原生选择器。M11.1 开发及自动化验收结束。
+
+## GUI-F01 目录筛选交互
+
+依赖 M11.1，覆盖 FR-BK-05、FR-UI-01、FR-AU-01～02 和设计 2.3.1。先同步文档，再统一手动、定时、实时入口和六组筛选控件。验收检查单文件禁用、开关与取消保留条件、旧任务回填、时间上下界及 UTC 往返、通配符帮助、滚动布局和双配置回归。保持 CLI、核心接口、归档及任务格式不变。
+
+GUI-F01 已完成。scripts/preflight.ps1 通过，VS 2019 v142 运行 cmake --build 和 ctest --output-on-failure -j 3，Debug、Release 各 107/107。TC56 覆盖开关和取消、单文件禁用、实时任务回填、时间边界、帮助和小窗口布局。build-diagrams.ps1 design-3-9 导出成功，35 个文档相对链接有效。界面采用自动化控件验证，未人工检查各显示缩放比例。
+
+## GUI-F02 动态筛选规则
+
+依赖 GUI-F01，对应 FR-BK-05、FR-UI-01 和设计 2.3.1。三入口复用动态路径和名称列表，文件类型移到名称下方。验收增删、切换包含与排除、空行、回填、重置、取消、帮助与滚动定位，保持筛选语义及任务格式不变。
+
+GUI-F02 已完成。scripts/preflight.ps1 通过，VS 2019 v142 使用 cmake --build 和 ctest --output-on-failure -j 3，Debug、Release 各 107/107。TC56 检查列表回填、添加聚焦、切换规则、删除与空行、取消、帮助和布局顺序。build-diagrams.ps1 design-3-9 重新导出成功，35 个文档相对链接有效。未人工操作原生文件选择器或检查不同缩放比例。
+
+## GUI-F03 路径与名称组合规则
+
+依赖 GUI-F02，覆盖 FR-BK-05、FR-AU-01～03、FR-UI-01 和设计 2.3、2.5.5。统一规则行，扩展 exclude-name，扫描时跳过匹配子树。验收四种组合、排除优先、链接与空结果、旧配置及新字段往返、自动任务基线、界面回填和双配置回归。保持 BKM v3 及 C 结构布局。
+
+GUI-F03 已完成。scripts/preflight.ps1 通过。首次 Debug 测试链接报 main_window.obj LNK1163，重新编译相关对象后通过。VS 2019 v142 使用 cmake --build 及 ctest --output-on-failure -j 3，Debug、Release 各 111/111，verify-off Debug 109/109。TC56、58～60 验证四种组合、排除优先、链接、旧配置、实时摘要和 CLI 任务。scripts/package.ps1 通过 32 MiB SHA-256 往返。部署包另测五文件组合，仅还原目标 PDF 及必要目录，哈希一致。导出 4 张 UML，核对 35 个相对链接及 60 组测试记录。未人工操作原生选择器和不同缩放比例。
+
 ## M12 增量快照引擎（方案 C，仅规划）
 
 依赖 M11 验收及独立设计确认，本轮不实施。

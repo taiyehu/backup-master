@@ -2,7 +2,7 @@
 
 ## 1. 引言
 
-本报告覆盖 BackupMaster 1.0.0 的备份、验证、还原与自动化流程。2026 年 12 月 30 日的功能回归使用 Windows x64、VS 2019 16.11、Qt 6.5.3，执行者为 Codex 自动化测试程序。2027 年 1 月 2 日的发布包复测单列于第 6.2 节。级别中“关键”涉及数据安全，“重要”涉及功能与交互。编号前缀 TC 表示测试用例。
+本报告覆盖 BackupMaster 1.0.0 的备份、验证、还原与自动化流程。测试机使用 Windows x64、VS 2019 16.11、Qt 6.5.3。初测日期为 2026 年 12 月 30 日，Windows 专项与功能复验日期为 2027 年 1 月 2 日，执行者为 Codex 自动化测试程序。2027 年 1 月 2 日的发布包复测单列于第 6.2 节。级别中“关键”涉及数据安全，“重要”涉及功能与交互。编号前缀 TC 表示测试用例。
 
 每例从独立临时目录开始，预置数据由测试程序生成。以原文件字节、目录项、链接身份、错误码和磁盘副作用判定结果。公开 C 接口、命令行和图形界面按需求检查，内部类测试补充边界和错误分支。仅读写 BKM v3，用独立构造的样本检查读取，用版本字段检查旧版拒绝行为。
 
@@ -96,13 +96,33 @@
 | TC47 重要 | 实时任务管理 | GUI 目录任务和 CLI 文件任务 | 分别新建、启停、查列表，CLI 立即执行查日志，GUI 关闭后查持久状态 | 两类列表隔离，默认保留 10 份，退出不清除配置，删除任务保留归档 |
 | TC48 关键 | 取消与断线重连 | 两个实时任务，第二个使用密码 rt-key | 移走第二个源目录，阻塞首任务写入后停用并取消，重建第二个源目录和 data 文件 | 记录取消及目录错误，只有恢复的任务生成归档，解密还原得到 restored |
 
-### 2.9 需求与测试入口
+### 2.9 Windows 文件系统与筛选
+
+| 编号与级别 | 模块与用例 | 预置条件与输入 | 操作步骤 | 预期结果 |
+|---|---|---|---|---|
+| TC49 关键 | 类型边界 | 旧类型、无效 SID、未知账户、含上级目录的路径 | 查询能力，提交非法筛选，分别尝试手动、定时和实时入口 | 仅列出五种类型，不支持类型和参数错误可区分 |
+| TC50 关键 | 排除及硬链接 | 文件 a 有别名，另有独占文件 | 反斜杠路径排除 a 和独占文件，仅选 3 字节别名。另一次选择全部硬链接 | 前者只还原别名，后者两个名称的文件标识相同 |
+| TC51 关键 | 重解析点 | 同一外部目录的符号链接和联接，另构造显示名为盘符路径的卷挂载记录及未知标签 | 只筛选联接并还原，单独解析两种异常记录 | 不遍历、不误选，异常记录被拒绝 |
+| TC52 关键 | 权限与时间 | 隐藏、系统属性文件，无归档位，含自动继承标志。另设受保护 DACL | 严格还原，比较属主、组、创建时间、写入时间和属性，检查 DACL | 必需字段一致，保护与继承标志保留 |
+| TC53 关键 | 命名流 | 默认流和 Zone.Identifier，新旧长度的结果结构 | 分别备份，检查短结构边界和新结构警告，再还原 | 旧结构边界不变，新结构报告路径，默认流内容一致 |
+| TC54 重要 | 特殊属性 | NTFS 稀疏文件，另传入 EFS 与压缩属性标志 | 还原稀疏文件并比较字节，调用属性检查 | 提示布局损失，拒绝 EFS，提示 NTFS 压缩状态损失 |
+| TC55 关键 | 旧任务保护 | 含管道条件的旧任务及含旧软链接条件的任务 | 加载并保存两项配置，重新读取 | 前者保留条件并停止，后者包含符号链接和联接 |
+| TC56 重要 | GUI 筛选 | 含分号的路径和名称、UTC 时间、2 MiB、混合属主和超大数值 | 加载、换算、收集、重置，尝试提交旧类型和溢出大小，切换单文件和目录，回填两条路径和两条名称规则，切换包含与排除，增删规则，应用和取消名称条件，检查帮助、小窗口滚动、起止时间和实时任务回填 | 时间往返不变，换算为 2097152 字节，保留全部条件，拒绝非法值。关闭开关不提交条件，时间可独立设置且允许相等，新行自动聚焦，空行不生效，删除末行后保留空白输入。路径与名称共用一个列表，位于文件类型之前，问号帮助列出示例，滚动时操作按钮固定，编辑任务回填已保存的条件 |
+| TC57 重要 | 警告传播 | 带命名流的本地文件 | CLI 按当前用户备份，定时和实时备份后读取日志 | 成功且均有 ADS 警告 |
+| TC58 关键 | 组合筛选 | docs 下含 PDF、草稿、其他格式及带独占文件的 Cache 子目录，源目录另有 PDF | 包含 docs 和 PDF、Markdown，排除指定路径、DRAFT?.pdf 与 cache，备份并还原 | 跳过独占子树，仅恢复 docs/keep.pdf 且内容一致 |
+| TC59 关键 | 排除冲突 | 排除所有名称、单文件带规则、符号链接及硬链接引用 a | 分别提交备份并检查归档与还原结果 | 空结果和单文件筛选报错，排除符号链接目标报告冲突，硬链接别名可独立还原 |
+| TC60 重要 | 自动任务规则 | 旧任务、带排除规则的定时和实时任务 | 保存重读，篡改规则数量，单独改变实时任务排除条件，CLI 提交排除唯一文件的任务 | 旧配置可读，扩展字段可往返且错误数量被拒绝，规则变更更新基线，两个 CLI 任务均报告筛选为空 |
+
+### 2.10 需求与测试入口
 
 下表的需求编号均省略 FR- 前缀。测试入口对应 tests 目录中的 GoogleTest 用例，可用 CTest 的 -R 参数按名称筛选。
 
 | 需求 | 测试编号与补充检查 |
 |---|---|
 | BK-01、02、06、07，RS-02、03 | TC01～03、19～22，Workflow.RoundTripAndBusy、SingleFileAndSourceProtection、EmptyFileAndOldRestoreResult、EmptySubjectAndConcurrentConflict、RestoreIndependentV3IntoOccupiedLocation、RejectMultipleObjectsOnRead |
+| BK-05、AU-01～03、UI-01、API-01 | TC56、58～60，CombinedRulesPruneBeforeOpening、NameExclusionRejectsConflictsAndEmptyResults、OptionalExcludedNamesRoundTrip、ExcludedNamesChangeRealtimeBaseline、AutomaticApiLifecycle、CliScheduleLifecycle、GuiRoundTripProgressAndCancel |
+| BK-03、04、05，RS-04、05，API-01 | TC49～54，WindowsFiltersAndEarlyExclusion、SelectedAliasesShareContent、JunctionFilterDoesNotTraverse、RejectVolumeMountEvenWithDriveDisplayName、MetadataRoundTrip、ProtectedAclAndSpecialAttributes、NamedStreamWarningAndShortResult、SparseFilePreservesLogicalBytes |
+| AU-01、02、03，UI-01～04 | TC55～57，PreserveUnsupportedTypesAndExpandLegacyLinks、GuiRoundTripProgressAndCancel、CliRoundTripAndExitCodes、AutomaticApiLifecycle、SchedulerBusySecretStop |
 | BK-03、04，RS-04、05 | HardAndSymbolicLinksPreserveIdentityAndTarget、MetadataRoundTrip、MetadataModesAndRollback |
 | BK-05，CE-01～04 | TC04、05、08、23，FilterAndRelativeExternalLinkUseOriginalTree、ExtendedOptionsAndPassword、FilterSixClassesAndDependencies、TransformMatrixAndTamper |
 | RS-01、06 | TC06～08、18，StructSizesAndPreflight、InterruptedReplacementAndRecovery、CancelAndResidualReport、IndependentV3AndScanCancellation |
@@ -111,7 +131,7 @@
 | AU-01、02、03 | TC15～17、24、31～48，PersistentRealtimeCancelAndReconnect、StorageReceivesSelectedEntriesWithoutArchivePath、DebounceMaximumAndMinimum、PersistentRealtimeFileRoundTrip、ScheduleNamesAndLegacyMigration、RetentionNameReuseAndRename、ScheduleFileCredentialLifecycle、ScheduleRunningCancellationAndStop、SchedulerCrossProcessReload、ScheduleRevisionAndAtomicSave、CliScheduleLifecycle、GuiRoundTripProgressAndCancel、SchedulerBusySecretStop、AutomaticApiLifecycle、RetentionIdentitiesAndCount、WatcherSurvivesStartupThread、RealtimeMergesWaitsAndStops |
 | BK-01、CE-03、04、RS-01、VF-02、API-01、UI-01～04 | TC25～30，UnsupportedArchiveVersions、EncryptedDiagnosticsBeforeRestore、CliRoundTripAndExitCodes、GuiRoundTripProgressAndCancel、TransformMatrixAndTamper |
 
-### 2.10 实际输出
+### 2.11 实际输出
 
 下列记录取自同一版本的 Debug、Release 两次执行。每个编号对应上表同号用例，断言同时检查返回值和相关数据。
 
@@ -165,6 +185,24 @@
 | TC46 | 旁文件写入未增加版本。还原分别得到 third、offline edit，旧归档已淘汰，删除任务后仍有最新版本 | 通过 |
 | TC47 | GUI 创建、停止和启动成功，保留 10 份的设置与启用状态在退出后仍可查询。CLI 更新至 42 秒并成功执行，定时列表不含该任务 | 通过 |
 | TC48 | 首任务取消，目录恢复后另一任务完成加密备份，只有一份归档，解密还原内容为 restored | 通过 |
+| TC49 | 返回五类标识，旧类型返回 BM_ERR_UNSUPPORTED，无效账户、SID 和越界路径返回 BM_ERR_INVALID_ARG | 通过 |
+| TC50 | 单选还原 3 字节别名，未恢复原名称；双选的两个名称对应同一文件标识 | 通过 |
+| TC51 | 只还原目录联接，外部内容未变，卷挂载及未知标签均被拒绝 | 通过 |
+| TC52 | 隐藏和系统属性合计 6，属主、组、创建和写入时间、DACL 保护与自动继承状态相符 | 通过 |
+| TC53 | 短结构哨兵不变，新结构返回含源路径的 ADS 警告，默认流一致，Zone.Identifier 未恢复 | 通过 |
+| TC54 | 稀疏文件字节一致且有警告，EFS 标志触发拒绝，压缩标志触发警告 | 通过 |
+| TC55 | 旧任务保留原条件且未启动，第二项可保存并读取两种链接类型 | 通过 |
+| TC56 | 本地时间转回原 UTC 值，2 MiB 转为 2097152 字节，含分号的名称及两种属主均保留，溢出与旧类型被拦截，重置后条件为空。单文件禁用筛选，取消和重新勾选保留原条件，关闭后还原完整目录。相等时间有效，逆序被拒绝。小窗口可滚动，问号帮助显示示例。四种组合可逐条回填，新行获得焦点，切换排除保留原路径，空行及已删除的规则不提交，末行清空。路径与名称共用一个列表，位于文件类型之前，实时任务回填名称 data | 通过 |
+| TC57 | 命令行标准错误、定时及实时执行记录均含 ADS 警告，执行成功 | 通过 |
+| TC58 | 排除子树未打开，独占文件未阻止备份。还原后仅有 docs/keep.pdf，内容为 keep | 通过 |
+| TC59 | 分别返回 BM_ERR_FILTER_EMPTY、BM_ERR_INVALID_ARG 和 BM_ERR_CONFLICT，均未生成归档。硬链接别名单独还原成功且内容相同 | 通过 |
+| TC60 | 旧任务排除列表为空，两类新任务均保留两条规则，数量错误被拒绝。配置不变时跳过备份，新增排除规则后摘要变化并生成归档。两类任务均记录无匹配项 | 通过 |
+
+部署包另以五个文件验证组合规则。包含路径“文档\课程设计”和名称“*.pdf”，排除子路径“文档\课程设计\缓存”和名称“临时*”。还原后仅有报告.PDF 及三级目录，SHA-256 与源文件一致。缓存副本、临时文件、文本文件和其他目录中的 PDF 均未还原。
+
+专项复验中，最初的还原结果将文件属性从 6 改为 38，DACL 自动继承标志从 1024 变为 0。调整安全描述符写入标志并最后恢复文件属性后，原断言通过。另用 compact.exe 在 NTFS 上压缩 128 KiB 文件，Debug 命令行报告不保留压缩状态，严格还原后 SHA-256 一致。
+
+本机可用卷仅有 NTFS。卷挂载和未知标签使用构造的重解析记录，EFS 使用属性标志检查。未在真实 EFS、卷挂载点、FAT32、exFAT 或网络卷上执行往返。GUI 测试驱动控件，未人工操作系统文件选择器。
 
 使用 Release 便携包命令行程序补充检查。带首尾空格的 Course 生成 Course-20261230-150901.bkm。将另一任务改为 course 时提示同名。删除首个任务，复用 Course 名称执行一次，再改名为课程资料并执行。保留上限一份时，目录中留下原任务的归档和新任务的课程资料-20261230-150902.bkm。新归档还原后 SHA-256 与源文件一致。
 
@@ -208,9 +246,9 @@ gprof 每 10 ms 采样，压缩函数自身占 51.09%，解压函数占 20.65%�
 
 | 测试范围 | 检查内容 | 实际结果 |
 |---|---|---|
-| 功能与集成 | TC01～TC48 的输出及副作用 | 48 项通过 |
-| 全量回归 | VS 2019 v142 的 Debug 和 Release | 各 99 项通过，无跳过 |
-| 独立性 | 关闭独立验证后重新构建 Debug | 97 项通过，还原仍拒绝损坏归档 |
+| 功能与集成 | TC01～TC60 的输出及副作用 | 60 项通过 |
+| 全量回归 | VS 2019 v142 的 Debug 和 Release | 各 111 项通过，无跳过 |
+| 独立性 | 关闭独立验证后重新构建 Debug | 109 项通过，还原仍拒绝损坏归档 |
 | 并发与退出 | 同源界面流程和启动线程退出 | 12 月 27 日各连续通过 5 轮，本次随全量回归复验 |
 | 部署 | 仅保留系统搜索路径，从独立目录启动 GUI 和 CLI | 窗口初始化完成，32 MiB 数据往返一致 |
 

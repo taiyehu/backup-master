@@ -4,6 +4,7 @@
 #include "core/operations/backup/filter_engine.h"
 #include <charconv>
 #include <map>
+#include <algorithm>
 
 namespace bm::api {
 
@@ -38,10 +39,10 @@ inline int64_t fileTime(std::string_view text, bool upper) {
 
 inline FilterCriteria parseFilters(const bm_filter* filters, uint32_t count) {
     if (count && !filters) throw Error(ErrorCode::INVALID_ARG, "缺少筛选条件");
-    static const std::map<std::string, EntryType> types{
-        {"file", EntryType::REGULAR}, {"dir", EntryType::DIRECTORY}, {"symlink", EntryType::SYMLINK},
-        {"hardlink", EntryType::HARDLINK}, {"pipe", EntryType::PIPE}, {"device", EntryType::DEVICE},
-        {"socket", EntryType::SOCKET}};
+    static const std::map<std::string, FilterFileType> types{
+        {"file", FilterFileType::REGULAR}, {"dir", FilterFileType::DIRECTORY}, {"symlink", FilterFileType::SYMLINK},
+        {"hardlink", FilterFileType::HARDLINK}, {"pipe", FilterFileType::PIPE}, {"device", FilterFileType::DEVICE},
+        {"socket", FilterFileType::SOCKET}, {"junction", FilterFileType::JUNCTION}};
     FilterCriteria c;
     for (uint32_t i = 0; i < count; ++i) {
         auto [k, v] = filters[i];
@@ -50,6 +51,7 @@ inline FilterCriteria parseFilters(const bm_filter* filters, uint32_t count) {
         if (key == "include-path") c.paths.emplace_back(v);
         else if (key == "exclude-path") c.excludedPaths.emplace_back(v);
         else if (key == "name") c.names.emplace_back(v);
+        else if (key == "exclude-name") c.excludedNames.emplace_back(v);
         else if (key == "owner") c.users.emplace_back(v);
         else if (key == "type" && types.count(v)) c.types.push_back(types.at(v));
         else if (key == "min-size") c.minSize = std::min(c.minSize.value_or(UINT64_MAX), number(v));
@@ -58,6 +60,8 @@ inline FilterCriteria parseFilters(const bm_filter* filters, uint32_t count) {
         else if (key == "before") c.before = std::max(c.before.value_or(0), fileTime(v, true));
         else throw Error(ErrorCode::INVALID_ARG, "筛选类型或参数无效");
     }
+    for (auto paths : {&c.paths, &c.excludedPaths})
+        for (auto& path : *paths) std::replace(path.begin(), path.end(), '\\', '/');
     FilterEngine::validate(c);
     return c;
 }

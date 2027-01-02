@@ -72,6 +72,12 @@ TEST_F(FileFixture, AutomaticApiLifecycle) {
     config.source_root = src.c_str();
     config.prefix = nullptr;
     config.password = nullptr;
+    filter = {"type", "device"};
+    EXPECT_EQ(bm_schedule_create(&config, 0, id, &revision, &error), BM_ERR_UNSUPPORTED);
+    EXPECT_EQ(bm_realtime_task_create(&config, 0, id, &revision, &error), BM_ERR_UNSUPPORTED);
+    bm_filter rules[]{{"name", "*.txt"}, {"exclude-name", "draft*"}};
+    config.filters = rules;
+    config.filter_count = 2;
     EXPECT_EQ(bm_schedule_create(&config, 0, id, &revision, &error), BM_ERR_PASSWORD);
     config.struct_size = offsetof(bm_schedule_config, password);
     ASSERT_EQ(bm_schedule_create(&config, 0, id, &revision, &error), BM_OK) << error.message;
@@ -81,7 +87,10 @@ TEST_F(FileFixture, AutomaticApiLifecycle) {
     ASSERT_EQ(bm_schedule_list(&list, &error), BM_OK);
     ASSERT_EQ(list->count, 1u);
     EXPECT_STREQ(list->items[0].task_id, id);
+    ASSERT_EQ(list->items[0].filter_count, 2u);
     EXPECT_STREQ(list->items[0].filters[0].value, "*.txt");
+    EXPECT_STREQ(list->items[0].filters[1].key, "exclude-name");
+    EXPECT_STREQ(list->items[0].filters[1].value, "draft*");
     EXPECT_EQ(bm_schedule_update(list->items, revision, &revision, &error), BM_OK);
     bm_free(list);
     EXPECT_EQ(bm_schedule_remove(id, 1, &revision, &error), BM_ERR_CONFLICT);
@@ -96,7 +105,9 @@ TEST_F(FileFixture, AutomaticApiLifecycle) {
     };
     ASSERT_EQ(bm_realtime_start(&config, nullptr, callback, &observer, &cleanup.session, &error), BM_OK);
     observer.id = cleanup.session;
+    put(src + "/draft1.txt", "excluded");
     put(src + "/test.txt", "data");
+    put(src + "/test.txt:Zone.Identifier", "zone");
     for (int i = 0; i < 100 && fs.enumerate(out).empty(); ++i) Sleep(50);
     EXPECT_EQ(bm_realtime_stop(cleanup.session, &error), BM_OK);
     cleanup.session = 0;
@@ -105,6 +116,7 @@ TEST_F(FileFixture, AutomaticApiLifecycle) {
     ASSERT_EQ(logs->count, 1u);
     EXPECT_EQ(logs->items[0].code, BM_OK);
     EXPECT_TRUE(fs.exists(logs->items[0].archive));
+    EXPECT_NE(std::string(logs->items[0].message).find("ADS"), std::string::npos);
     auto dest = root + "/restored";
     bm_restore_options request{sizeof(request), logs->items[0].archive, dest.c_str()};
     bm_restore_result result{sizeof(result)};
@@ -115,6 +127,7 @@ TEST_F(FileFixture, AutomaticApiLifecycle) {
     bm_free(logs);
     EXPECT_EQ(get(dest + "/src/test.txt"), "data");
     EXPECT_FALSE(fs.exists(dest + "/src/data"));
+    EXPECT_FALSE(fs.exists(dest + "/src/draft1.txt"));
     EXPECT_EQ(observer.stopCode.load(), BM_ERR_BUSY);
     auto calls = observer.calls.load();
     EXPECT_GT(calls, 0);

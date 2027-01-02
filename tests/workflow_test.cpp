@@ -34,6 +34,7 @@ protected:
     void TearDown() override {
         bm_cancel_destroy(token);
         bm_free(saved.archive_path);
+        bm_free(saved.warnings);
         bm_free(restored.actual_path);
         bm_free(restored.rollback);
         bm_free(restored.warnings);
@@ -183,6 +184,144 @@ TEST_F(Workflow, UnsupportedArchiveVersions) {
         EXPECT_NE(std::strstr(error.message, "仅支持 BKM v3"), nullptr);
         EXPECT_FALSE(fs.exists(dest));
     }
+}
+
+TEST_F(Workflow, CombinedRulesPruneBeforeOpening) {
+    fs.createDirectory(src + "/docs");
+    fs.createDirectory(src + "/docs/Cache");
+    auto locked = fs.createWrite(src + "/docs/Cache/locked.pdf");
+    put(src + "/docs/keep.pdf", "keep");
+    put(src + "/docs/draft1.PDF", "draft");
+    put(src + "/docs/other.txt", "other");
+    put(src + "/outside.pdf", "outside");
+    put(src + "/docs/internal.pdf", "private");
+    bm_filter rules[]{{"exclude-name","DRAFT?.pdf"}, {"include-path","docs"}, {"exclude-name","cache"},
+                      {"exclude-path","docs/internal.pdf"}, {"name","*.pdf"}, {"name","*.md"}};
+    backup.filters = rules;
+    backup.filter_count = uint32_t(std::size(rules));
+    ASSERT_EQ(bm_backup_execute(&backup, &saved, nullptr, nullptr, token, &error), BM_OK) << error.message;
+    ASSERT_EQ(bm_restore_execute(&restore, &restored, nullptr, nullptr, token, &error), BM_OK) << error.message;
+    EXPECT_EQ(fs.enumerate(dest + "/源"), (std::vector<std::string>{"docs"}));
+    EXPECT_EQ(fs.enumerate(dest + "/源/docs"), (std::vector<std::string>{"keep.pdf"}));
+    EXPECT_EQ(get(dest + "/源/docs/keep.pdf"), "keep");
+}
+
+TEST_F(Workflow, NameExclusionRejectsConflictsAndEmptyResults) {
+    bm_filter rule{"exclude-name", "*"};
+    backup.filters = &rule;
+    backup.filter_count = 1;
+    EXPECT_EQ(bm_backup_execute(&backup, &saved, nullptr, nullptr, token, &error), BM_ERR_FILTER_EMPTY);
+    auto single = src + "/a";
+    backup.source_root = single.c_str();
+    EXPECT_EQ(bm_backup_execute(&backup, &saved, nullptr, nullptr, token, &error), BM_ERR_INVALID_ARG);
+    backup.source_root = src.c_str();
+    rule.value = "a";
+    ASSERT_TRUE(CreateSymbolicLinkW(std::filesystem::u8path(src + "/alias").c_str(), L"a",
+                                  SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE));
+    EXPECT_EQ(bm_backup_execute(&backup, &saved, nullptr, nullptr, token, &error), BM_ERR_CONFLICT);
+    EXPECT_FALSE(fs.exists(archive));
+    fs.remove(src + "/alias");
+    std::filesystem::create_hard_link(std::filesystem::u8path(single), std::filesystem::u8path(src + "/alias"));
+    ASSERT_EQ(bm_backup_execute(&backup, &saved, nullptr, nullptr, token, &error), BM_OK) << error.message;
+    ASSERT_EQ(bm_restore_execute(&restore, &restored, nullptr, nullptr, token, &error), BM_OK);
+    EXPECT_FALSE(fs.exists(dest + "/源/a"));
+    EXPECT_EQ(get(dest + "/源/alias"), get(single));
+}
+
+TEST_F(Workflow, WindowsFiltersAndEarlyExclusion) {
+    ASSERT_STREQ(bm_supported_file_types(), "file|dir|symlink|hardlink|junction");
+    bm_filter filter{"type", nullptr};
+    backup.filters = &filter;
+    backup.filter_count = 1;
+    for (auto value : {"pipe", "socket", "device"}) {
+        filter.value = value;
+        EXPECT_EQ(bm_backup_execute(&backup, &saved, nullptr, nullptr, token, &error), BM_ERR_UNSUPPORTED);
+    }
+    for (auto value : {"S-not-a-sid", "BM_Invalid_Account_32077"}) {
+        filter = {"owner", value};
+        EXPECT_EQ(bm_backup_execute(&backup, &saved, nullptr, nullptr, token, &error), BM_ERR_INVALID_ARG);
+    }
+    filter = {"exclude-path", "..\\bad"};
+    EXPECT_EQ(bm_backup_execute(&backup, &saved, nullptr, nullptr, token, &error), BM_ERR_INVALID_ARG);
+    auto lock = fs.createWrite(src + "/空/locked");
+    std::filesystem::create_hard_link(std::filesystem::u8path(src + "/a"), std::filesystem::u8path(src + "/空/z"));
+    bm_filter filters[]{{"exclude-path","空\\locked"},{"exclude-path","a"},{"type","hardlink"},
+                        {"include-path","空\\z"},{"min-size","3"},{"max-size","3"}};
+    backup.filters = filters;
+    backup.filter_count = uint32_t(std::size(filters));
+    ASSERT_EQ(bm_backup_execute(&backup, &saved, nullptr, nullptr, token, &error), BM_OK) << error.message;
+    EXPECT_EQ(saved.entry_count, 3u);
+    EXPECT_EQ(saved.data_bytes, 3u);
+    ASSERT_EQ(bm_restore_execute(&restore, &restored, nullptr, nullptr, token, &error), BM_OK) << error.message;
+    EXPECT_EQ(get(dest + "/源/空/z"), get(src + "/a"));
+    EXPECT_FALSE(fs.exists(dest + "/源/a"));
+}
+
+TEST_F(Workflow, JunctionFilterDoesNotTraverse) {
+    auto external = root + "\\outside";
+    fs.createDirectory(external);
+    put(external + "/hidden", "external");
+    junction(src + "/join", external);
+    auto link = std::filesystem::u8path(src + "/link");
+    ASSERT_TRUE(CreateSymbolicLinkW(link.c_str(), std::filesystem::u8path(external).c_str(),
+                SYMBOLIC_LINK_FLAG_DIRECTORY | SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE));
+    bm_filter filter{"type","junction"};
+    backup.filters = &filter;
+    backup.filter_count = 1;
+    ASSERT_EQ(bm_backup_execute(&backup, &saved, nullptr, nullptr, token, &error), BM_OK) << error.message;
+    EXPECT_EQ(saved.entry_count, 2u);
+    ASSERT_EQ(bm_restore_execute(&restore, &restored, nullptr, nullptr, token, &error), BM_OK) << error.message;
+    EXPECT_EQ(fs.enumerate(dest + "/源"), (std::vector<std::string>{"join"}));
+    EXPECT_TRUE(fs.fileInfo(dest + "/源/join").junction);
+    EXPECT_EQ(fs.fileInfo(dest + "/源/join").linkTarget, external);
+    fs.remove(dest + "/源/join");
+    fs.remove(src + "/join");
+    fs.remove(src + "/link");
+    EXPECT_EQ(get(external + "/hidden"), "external");
+}
+
+TEST_F(Workflow, SparseFilePreservesLogicalBytes) {
+    auto path = src + "/a";
+    {
+        auto handle = fs.openAttributes(path, GENERIC_WRITE);
+        DWORD returned{};
+        ASSERT_TRUE(DeviceIoControl(handle.get(), FSCTL_SET_SPARSE, nullptr, 0, nullptr, 0, &returned, nullptr));
+    }
+    ASSERT_EQ(bm_backup_execute(&backup, &saved, nullptr, nullptr, token, &error), BM_OK) << error.message;
+    ASSERT_NE(saved.warnings, nullptr);
+    EXPECT_NE(std::strstr(saved.warnings, "稀疏"), nullptr);
+    ASSERT_EQ(bm_restore_execute(&restore, &restored, nullptr, nullptr, token, &error), BM_OK);
+    EXPECT_EQ(get(dest + "/源/a"), get(path));
+}
+
+TEST_F(Workflow, SelectedAliasesShareContent) {
+    std::filesystem::create_hard_link(std::filesystem::u8path(src + "/a"), std::filesystem::u8path(src + "/z"));
+    bm_filter filter{"type","hardlink"};
+    backup.filters = &filter;
+    backup.filter_count = 1;
+    ASSERT_EQ(bm_backup_execute(&backup, &saved, nullptr, nullptr, token, &error), BM_OK) << error.message;
+    EXPECT_EQ(saved.entry_count, 3u);
+    ASSERT_EQ(bm_restore_execute(&restore, &restored, nullptr, nullptr, token, &error), BM_OK) << error.message;
+    EXPECT_EQ(fs.fileInfo(dest + "/源/a").id, fs.fileInfo(dest + "/源/z").id);
+}
+
+TEST_F(Workflow, NamedStreamWarningAndShortResult) {
+    put(src + "/a:Zone.Identifier", "[ZoneTransfer]\r\nZoneId=3");
+    auto shortResult = saved;
+    shortResult.struct_size = offsetof(bm_backup_result, warnings);
+    char marker{};
+    shortResult.warnings = &marker;
+    ASSERT_EQ(bm_backup_execute(&backup, &shortResult, nullptr, nullptr, token, &error), BM_OK) << error.message;
+    bm_free(shortResult.archive_path);
+    EXPECT_EQ(shortResult.warnings, &marker);
+    backup.overwrite = BM_OVERWRITE_REPLACE;
+    ASSERT_EQ(bm_backup_execute(&backup, &saved, nullptr, nullptr, token, &error), BM_OK) << error.message;
+    ASSERT_NE(saved.warnings, nullptr);
+    EXPECT_NE(std::strstr(saved.warnings, "源/a"), nullptr);
+    EXPECT_NE(std::strstr(saved.warnings, "ADS"), nullptr);
+    ASSERT_EQ(bm_restore_execute(&restore, &restored, nullptr, nullptr, token, &error), BM_OK);
+    EXPECT_EQ(get(dest + "/源/a"), get(src + "/a"));
+    EXPECT_FALSE(std::filesystem::exists(std::filesystem::u8path(dest + "/源/a:Zone.Identifier")));
 }
 
 TEST_F(Workflow, ExtendedOptionsAndPassword) {
