@@ -30,10 +30,12 @@ class BackupOptions {
  +compression : CompressionAlgo
 }
 class DirectoryScanner {
- +scan(sourceRoot, cancel, progress) : ScannedEntry [0..*]
+ +scan(sourceRoot, cancel, progress, excludedPaths) : ScannedEntry [0..*]
 }
 class ScannedEntry {
  +diskPath : String
+ +id : FileId
+ +linkCount : Integer
  +entry : ArchiveEntry
 }
 class FilterEngine {
@@ -47,7 +49,7 @@ class FilterResult {
 }
 class FilterCriteria {
  +paths : String [0..*]
- +types : EntryType [0..*]
+ +types : FilterFileType [0..*]
  +names : String [0..*]
  +timeRange
  +sizeRange

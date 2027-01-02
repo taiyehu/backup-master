@@ -48,11 +48,11 @@ break [任务槽已占用]
 end
 B -> B : 校验参数与路径
 alt [目录]
-B -> D : scan()
+B -> D : scan(sourceRoot, cancel, progress, excludedPaths)
 D -->> B : 先序条目
 B -> F : apply()
 F -->> B : 筛选及依赖补齐结果
-B -> B : 加入根目录并调整路径与硬链接引用
+B -> B : 归并选中硬链接并添加根路径
 else 单文件
 B -> B : 直接采集所选文件
 end
