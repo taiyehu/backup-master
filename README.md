@@ -164,7 +164,15 @@ Set-Location .\build\v142\windows-msvc-release\Release
 
 ## 自动化测试
 
-已有解压的发布包时，可从仓库根目录运行[备份自检](scripts/smoke-backup.ps1)。将 `-ProgramDir` 改为包含 `backup-master.exe` 的目录。自检需要启用独立验证功能的版本。
+解压发布包后，可从仓库根目录运行以下两项独立检查。将 `-ProgramDir` 改为包含 `backup-master.exe` 的目录。
+
+[发布包文件检查](scripts/check-package-files.ps1)只读检查 8 个关键文件，包括两个程序入口、核心库、OpenSSL、Qt 和 Windows 平台插件。脚本一次列出缺失或大小为零的文件，不启动程序，也不验证文件内容或版本。
+
+```powershell
+.\scripts\check-package-files.ps1 -ProgramDir ..\BackupMaster
+```
+
+[备份自检](scripts/smoke-backup.ps1)需要启用独立验证功能的版本。
 
 ```powershell
 .\scripts\smoke-backup.ps1 -ProgramDir ..\BackupMaster
