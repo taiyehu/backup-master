@@ -117,6 +117,19 @@ Set-Location .\build\v142\windows-msvc-release\Release
 
 单文件备份可直接指定文件路径，例如 `.\backup-master.exe backup --source 'D:\Data\notes.txt' --archive 'D:\Archives\notes.bkm'`。还原到 `D:\Restored` 时会生成 `D:\Restored\notes.txt`。定时和实时任务均支持单文件，只有目录支持筛选。
 
+### Windows 文件与筛选
+
+手动、定时和实时备份共用筛选条件。路径相对源目录，支持两种斜杠，排除目录后不会进入该目录。GUI 按本地时间选择范围，大小可选 B 到 TiB。CLI 使用 UTC 和字节，例如以下命令只备份文档目录内的普通文件，跳过缓存。
+
+```powershell
+.\backup-master.exe backup --source 'D:\Data' --archive 'D:\Archives\docs.bkm' --include-path '文档' --exclude-path '文档\缓存' --type file
+```
+
+- `--type` 可选 file、dir、symlink、hardlink、junction，分别表示普通文件、目录、符号链接、硬链接和目录联接。file 也匹配有硬链接的文件。仅选一个名称可独立还原，选中多个名称则保留链接关系。链接本身不会触发目录遍历。
+- 属主可填 Windows 账户名、SID 或 `@current`。旧任务含不支持的类型时会停止，编辑任务并重新设置筛选条件后再启动。
+- 完整功能以 NTFS 为准。其他文件系统依卷能力处理。创建符号链接需要相应权限。卷挂载点、未知重解析点和 EFS 加密对象会阻止备份，请按需明确排除。
+- BKM v3 只保存默认数据流。命名流（含 Zone.Identifier）会丢失，稀疏文件与 NTFS 压缩文件仅保留逻辑内容。请查看备份警告或任务历史。
+
 每一步成功后再执行下一步。如需加密，在以上三条命令末尾分别加上 `--password-stdin`，按提示输入同一密码。
 
 #### 管理定时备份
